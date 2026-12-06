@@ -2,15 +2,17 @@
 """reconkit - small passive/active recon helper for a single domain.
 
 Pipeline: enumerate subdomains -> resolve -> probe HTTP(S) -> fingerprint the stack
--> scan a few TCP ports -> optionally run nuclei, then print one summary
-(and optionally write JSON).
+-> scan a few TCP ports -> optionally brute-force common paths -> optionally run
+nuclei, then print one summary (and optionally write JSON).
 
 Standard library only. Use it only on domains you own or are authorised to test.
 """
 
 import argparse
 import concurrent.futures as futures
+import hashlib
 import json
+import os
 import random
 import re
 import socket
@@ -22,9 +24,1624 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field, asdict
 
-USER_AGENT = "reconkit/1.1 (+authorised security testing)"
-VERSION = "1.1"
+USER_AGENT = "reconkit/1.2 (+authorised security testing)"
+VERSION = "1.2"
 DEFAULT_PORTS = "80,443"
+DIR_WORDLIST = """
+.DS_Store
+.env
+.env.backup
+.env.local
+.env.production
+.git
+.git/HEAD
+.git/config
+.gitignore
+.htaccess
+.htpasswd
+.svn
+.well-known
+.well-known/openid-configuration
+.well-known/security.txt
+CHANGELOG.md
+Dockerfile
+Gemfile
+LICENSE
+Makefile
+README.md
+account
+account.asp
+account.aspx
+account.bak
+account.env
+account.html
+account.json
+account.jsp
+account.old
+account.php
+account.sql
+account.tar.gz
+account.txt
+account.xml
+account.zip
+accounts
+actuator
+actuator/env
+actuator/health
+actuator/metrics
+admin
+admin.1
+admin.asp
+admin.aspx
+admin.bak
+admin.copy
+admin.env
+admin.html
+admin.json
+admin.jsp
+admin.old
+admin.orig
+admin.php
+admin.save
+admin.sql
+admin.swp
+admin.tar.gz
+admin.txt
+admin.xml
+admin.zip
+admin/1
+admin/admin
+admin/backup
+admin/config
+admin/config.php
+admin/dashboard
+admin/data
+admin/db
+admin/dev
+admin/download
+admin/export
+admin/import
+admin/index
+admin/index.html
+admin/index.php
+admin/list
+admin/login
+admin/logs
+admin/old
+admin/readme.txt
+admin/robots.txt
+admin/settings
+admin/test
+admin/tmp
+admin/upload
+admin/users
+admin1
+adminarea
+administrator
+adminpanel
+admin~
+ajax
+alerts
+analytics
+api
+api-docs
+api.asp
+api.aspx
+api.bak
+api.env
+api.html
+api.json
+api.jsp
+api.old
+api.php
+api.sql
+api.tar.gz
+api.txt
+api.xml
+api.zip
+api/1
+api/admin
+api/backup
+api/config
+api/config.php
+api/data
+api/db
+api/dev
+api/docs
+api/download
+api/export
+api/health
+api/import
+api/index
+api/index.html
+api/index.php
+api/list
+api/login
+api/logs
+api/old
+api/readme.txt
+api/robots.txt
+api/settings
+api/status
+api/swagger
+api/test
+api/tmp
+api/upload
+api/users
+api/v1
+api/v1/docs
+api/v1/health
+api/v1/status
+api/v1/users
+api/v2
+api/v2/users
+api/v3
+apis
+app
+app/1
+app/admin
+app/backup
+app/config
+app/config.php
+app/data
+app/db
+app/dev
+app/download
+app/export
+app/import
+app/index
+app/index.html
+app/index.php
+app/list
+app/login
+app/logs
+app/old
+app/readme.txt
+app/robots.txt
+app/settings
+app/test
+app/tmp
+app/upload
+app/users
+apple-touch-icon.png
+apps
+archive
+archives
+assets
+assets/1
+assets/admin
+assets/backup
+assets/config
+assets/config.php
+assets/css
+assets/data
+assets/db
+assets/dev
+assets/download
+assets/export
+assets/import
+assets/index
+assets/index.html
+assets/index.php
+assets/js
+assets/list
+assets/login
+assets/logs
+assets/old
+assets/readme.txt
+assets/robots.txt
+assets/settings
+assets/test
+assets/tmp
+assets/upload
+assets/users
+auth
+auth.asp
+auth.aspx
+auth.bak
+auth.env
+auth.html
+auth.json
+auth.jsp
+auth.old
+auth.php
+auth.sql
+auth.tar.gz
+auth.txt
+auth.xml
+auth.zip
+auth/1
+auth/admin
+auth/backup
+auth/config
+auth/config.php
+auth/data
+auth/db
+auth/dev
+auth/download
+auth/export
+auth/import
+auth/index
+auth/index.html
+auth/index.php
+auth/list
+auth/login
+auth/logout
+auth/logs
+auth/old
+auth/readme.txt
+auth/robots.txt
+auth/settings
+auth/test
+auth/tmp
+auth/token
+auth/upload
+auth/users
+backup
+backup.asp
+backup.aspx
+backup.bak
+backup.env
+backup.html
+backup.json
+backup.jsp
+backup.old
+backup.php
+backup.sql
+backup.tar.gz
+backup.txt
+backup.xml
+backup.zip
+backup/1
+backup/2023
+backup/2023.zip
+backup/2024
+backup/2024.zip
+backup/2025
+backup/2025.zip
+backup/2026
+backup/2026.zip
+backup/admin
+backup/backup
+backup/config
+backup/config.php
+backup/data
+backup/db
+backup/dev
+backup/download
+backup/export
+backup/import
+backup/index
+backup/index.html
+backup/index.php
+backup/list
+backup/login
+backup/logs
+backup/old
+backup/readme.txt
+backup/robots.txt
+backup/settings
+backup/test
+backup/tmp
+backup/upload
+backup/users
+backups
+backups/1
+backups/2023
+backups/2023.zip
+backups/2024
+backups/2024.zip
+backups/2025
+backups/2025.zip
+backups/2026
+backups/2026.zip
+backups/admin
+backups/backup
+backups/config
+backups/config.php
+backups/data
+backups/db
+backups/dev
+backups/download
+backups/export
+backups/import
+backups/index
+backups/index.html
+backups/index.php
+backups/list
+backups/login
+backups/logs
+backups/old
+backups/readme.txt
+backups/robots.txt
+backups/settings
+backups/test
+backups/tmp
+backups/upload
+backups/users
+blog
+build
+builds
+cache
+cache.asp
+cache.aspx
+cache.bak
+cache.env
+cache.html
+cache.json
+cache.jsp
+cache.old
+cache.php
+cache.sql
+cache.tar.gz
+cache.txt
+cache.xml
+cache.zip
+cgi-bin
+cli
+clientaccesspolicy.xml
+composer.json
+composer.lock
+config
+config.1
+config.asp
+config.aspx
+config.bak
+config.copy
+config.env
+config.html
+config.json
+config.jsp
+config.old
+config.orig
+config.php
+config.php.bak
+config.save
+config.sql
+config.swp
+config.tar.gz
+config.txt
+config.xml
+config.zip
+config/1
+config/admin
+config/backup
+config/config
+config/config.php
+config/data
+config/db
+config/dev
+config/download
+config/export
+config/import
+config/index
+config/index.html
+config/index.php
+config/list
+config/login
+config/logs
+config/old
+config/readme.txt
+config/robots.txt
+config/settings
+config/test
+config/tmp
+config/upload
+config/users
+configs
+config~
+console
+console.asp
+console.aspx
+console.bak
+console.env
+console.html
+console.json
+console.jsp
+console.old
+console.php
+console.sql
+console.tar.gz
+console.txt
+console.xml
+console.zip
+console/login
+cpanel
+cron
+crossdomain.xml
+css
+css.asp
+css.aspx
+css.bak
+css.env
+css.html
+css.json
+css.jsp
+css.old
+css.php
+css.sql
+css.tar.gz
+css.txt
+css.xml
+css.zip
+css/1
+css/admin
+css/backup
+css/config
+css/config.php
+css/data
+css/db
+css/dev
+css/download
+css/export
+css/import
+css/index
+css/index.html
+css/index.php
+css/list
+css/login
+css/logs
+css/old
+css/readme.txt
+css/robots.txt
+css/settings
+css/test
+css/tmp
+css/upload
+css/users
+dashboard
+dashboard.asp
+dashboard.aspx
+dashboard.bak
+dashboard.env
+dashboard.html
+dashboard.json
+dashboard.jsp
+dashboard.old
+dashboard.php
+dashboard.sql
+dashboard.tar.gz
+dashboard.txt
+dashboard.xml
+dashboard.zip
+dashboard/1
+dashboard/admin
+dashboard/backup
+dashboard/config
+dashboard/config.php
+dashboard/data
+dashboard/db
+dashboard/dev
+dashboard/download
+dashboard/export
+dashboard/import
+dashboard/index
+dashboard/index.html
+dashboard/index.php
+dashboard/list
+dashboard/login
+dashboard/logs
+dashboard/old
+dashboard/readme.txt
+dashboard/robots.txt
+dashboard/settings
+dashboard/test
+dashboard/tmp
+dashboard/upload
+dashboard/users
+data
+data.asp
+data.aspx
+data.bak
+data.env
+data.html
+data.json
+data.jsp
+data.old
+data.php
+data.sql
+data.tar.gz
+data.txt
+data.xml
+data.zip
+data/1
+data/2023
+data/2023.zip
+data/2024
+data/2024.zip
+data/2025
+data/2025.zip
+data/2026
+data/2026.zip
+data/admin
+data/backup
+data/config
+data/config.php
+data/data
+data/db
+data/dev
+data/download
+data/export
+data/import
+data/index
+data/index.html
+data/index.php
+data/list
+data/login
+data/logs
+data/old
+data/readme.txt
+data/robots.txt
+data/settings
+data/test
+data/tmp
+data/upload
+data/users
+database.sql
+db
+db.1
+db.asp
+db.aspx
+db.bak
+db.copy
+db.env
+db.html
+db.json
+db.jsp
+db.old
+db.orig
+db.php
+db.save
+db.sql
+db.swp
+db.tar.gz
+db.txt
+db.xml
+db.zip
+db/1
+db/2023
+db/2023.zip
+db/2024
+db/2024.zip
+db/2025
+db/2025.zip
+db/2026
+db/2026.zip
+db/admin
+db/backup
+db/config
+db/config.php
+db/data
+db/db
+db/dev
+db/download
+db/export
+db/import
+db/index
+db/index.html
+db/index.php
+db/list
+db/login
+db/logs
+db/old
+db/readme.txt
+db/robots.txt
+db/settings
+db/test
+db/tmp
+db/upload
+db/users
+db~
+debug
+debug/vars
+default.aspx
+demo
+dev
+dev/1
+dev/admin
+dev/backup
+dev/config
+dev/config.php
+dev/data
+dev/db
+dev/dev
+dev/download
+dev/export
+dev/import
+dev/index
+dev/index.html
+dev/index.php
+dev/list
+dev/login
+dev/logs
+dev/old
+dev/readme.txt
+dev/robots.txt
+dev/settings
+dev/test
+dev/tmp
+dev/upload
+dev/users
+dist
+docker
+docker-compose.yml
+docs
+docs.asp
+docs.aspx
+docs.bak
+docs.env
+docs.html
+docs.json
+docs.jsp
+docs.old
+docs.php
+docs.sql
+docs.tar.gz
+docs.txt
+docs.xml
+docs.zip
+docs/1
+docs/admin
+docs/backup
+docs/config
+docs/config.php
+docs/data
+docs/db
+docs/dev
+docs/download
+docs/export
+docs/import
+docs/index
+docs/index.html
+docs/index.php
+docs/list
+docs/login
+docs/logs
+docs/old
+docs/readme.txt
+docs/robots.txt
+docs/settings
+docs/test
+docs/tmp
+docs/upload
+docs/users
+download
+downloads
+dump.sql
+editor
+email
+env
+error
+export
+export.asp
+export.aspx
+export.bak
+export.env
+export.html
+export.json
+export.jsp
+export.old
+export.php
+export.sql
+export.tar.gz
+export.txt
+export.xml
+export.zip
+export/2023
+export/2023.zip
+export/2024
+export/2024.zip
+export/2025
+export/2025.zip
+export/2026
+export/2026.zip
+exports
+favicon.ico
+files
+files.asp
+files.aspx
+files.bak
+files.env
+files.html
+files.json
+files.jsp
+files.old
+files.php
+files.sql
+files.tar.gz
+files.txt
+files.xml
+files.zip
+files/1
+files/admin
+files/backup
+files/config
+files/config.php
+files/data
+files/db
+files/dev
+files/download
+files/export
+files/import
+files/index
+files/index.html
+files/index.php
+files/list
+files/login
+files/logs
+files/old
+files/readme.txt
+files/robots.txt
+files/settings
+files/test
+files/tmp
+files/upload
+files/users
+fonts
+forum
+graphql
+health
+healthz
+help
+home
+home.asp
+home.aspx
+home.bak
+home.env
+home.html
+home.json
+home.jsp
+home.old
+home.php
+home.sql
+home.tar.gz
+home.txt
+home.xml
+home.zip
+humans.txt
+id_rsa
+id_rsa.pub
+images
+images.asp
+images.aspx
+images.bak
+images.env
+images.html
+images.json
+images.jsp
+images.old
+images.php
+images.sql
+images.tar.gz
+images.txt
+images.xml
+images.zip
+images/1
+images/admin
+images/backup
+images/config
+images/config.php
+images/data
+images/db
+images/dev
+images/download
+images/export
+images/import
+images/index
+images/index.html
+images/index.php
+images/list
+images/login
+images/logs
+images/old
+images/readme.txt
+images/robots.txt
+images/settings
+images/test
+images/tmp
+images/upload
+images/users
+img
+import.asp
+import.aspx
+import.bak
+import.env
+import.html
+import.json
+import.jsp
+import.old
+import.php
+import.sql
+import.tar.gz
+import.txt
+import.xml
+import.zip
+includes
+index
+index.1
+index.asp
+index.aspx
+index.bak
+index.copy
+index.env
+index.html
+index.json
+index.jsp
+index.old
+index.orig
+index.php
+index.save
+index.sql
+index.swp
+index.tar.gz
+index.txt
+index.xml
+index.zip
+index~
+info
+info.asp
+info.aspx
+info.bak
+info.env
+info.html
+info.json
+info.jsp
+info.old
+info.php
+info.sql
+info.tar.gz
+info.txt
+info.xml
+info.zip
+install
+install.asp
+install.aspx
+install.bak
+install.env
+install.html
+install.json
+install.jsp
+install.old
+install.php
+install.sql
+install.tar.gz
+install.txt
+install.xml
+install.zip
+internal
+internal/1
+internal/admin
+internal/backup
+internal/config
+internal/config.php
+internal/data
+internal/db
+internal/debug
+internal/dev
+internal/download
+internal/export
+internal/import
+internal/index
+internal/index.html
+internal/index.php
+internal/list
+internal/login
+internal/logs
+internal/old
+internal/readme.txt
+internal/robots.txt
+internal/settings
+internal/status
+internal/test
+internal/tmp
+internal/upload
+internal/users
+intranet
+js
+js.asp
+js.aspx
+js.bak
+js.env
+js.html
+js.json
+js.jsp
+js.old
+js.php
+js.sql
+js.tar.gz
+js.txt
+js.xml
+js.zip
+js/1
+js/admin
+js/backup
+js/config
+js/config.php
+js/data
+js/db
+js/dev
+js/download
+js/export
+js/import
+js/index
+js/index.html
+js/index.php
+js/list
+js/login
+js/logs
+js/old
+js/readme.txt
+js/robots.txt
+js/settings
+js/test
+js/tmp
+js/upload
+js/users
+json
+keys
+lib
+libs
+liveness
+log
+login
+login.1
+login.asp
+login.aspx
+login.bak
+login.copy
+login.env
+login.html
+login.json
+login.jsp
+login.old
+login.orig
+login.php
+login.save
+login.sql
+login.swp
+login.tar.gz
+login.txt
+login.xml
+login.zip
+login~
+logout
+logout.asp
+logout.aspx
+logout.bak
+logout.env
+logout.html
+logout.json
+logout.jsp
+logout.old
+logout.php
+logout.sql
+logout.tar.gz
+logout.txt
+logout.xml
+logout.zip
+logs
+logs/1
+logs/admin
+logs/backup
+logs/config
+logs/config.php
+logs/data
+logs/db
+logs/dev
+logs/download
+logs/export
+logs/import
+logs/index
+logs/index.html
+logs/index.php
+logs/list
+logs/login
+logs/logs
+logs/old
+logs/readme.txt
+logs/robots.txt
+logs/settings
+logs/test
+logs/tmp
+logs/upload
+logs/users
+mail
+mail.asp
+mail.aspx
+mail.bak
+mail.env
+mail.html
+mail.json
+mail.jsp
+mail.old
+mail.php
+mail.sql
+mail.tar.gz
+mail.txt
+mail.xml
+mail.zip
+manage
+manage/login
+manager
+manifest.json
+media
+media/1
+media/admin
+media/backup
+media/config
+media/config.php
+media/data
+media/db
+media/dev
+media/download
+media/export
+media/import
+media/index
+media/index.html
+media/index.php
+media/list
+media/login
+media/logs
+media/old
+media/readme.txt
+media/robots.txt
+media/settings
+media/test
+media/tmp
+media/upload
+media/users
+member
+members
+metrics
+mobile
+monitor
+mysql
+new
+node_modules
+oauth
+oauth2
+old
+old/1
+old/2023
+old/2023.zip
+old/2024
+old/2024.zip
+old/2025
+old/2025.zip
+old/2026
+old/2026.zip
+old/admin
+old/backup
+old/config
+old/config.php
+old/data
+old/db
+old/dev
+old/download
+old/export
+old/import
+old/index
+old/index.html
+old/index.php
+old/list
+old/login
+old/logs
+old/old
+old/readme.txt
+old/robots.txt
+old/settings
+old/test
+old/tmp
+old/upload
+old/users
+openapi.json
+package-lock.json
+package.json
+panel
+panel.asp
+panel.aspx
+panel.bak
+panel.env
+panel.html
+panel.json
+panel.jsp
+panel.old
+panel.php
+panel.sql
+panel.tar.gz
+panel.txt
+panel.xml
+panel.zip
+panel/1
+panel/admin
+panel/backup
+panel/config
+panel/config.php
+panel/data
+panel/db
+panel/dev
+panel/download
+panel/export
+panel/import
+panel/index
+panel/index.html
+panel/index.php
+panel/list
+panel/login
+panel/logs
+panel/old
+panel/readme.txt
+panel/robots.txt
+panel/settings
+panel/test
+panel/tmp
+panel/upload
+panel/users
+password
+phpinfo
+phpinfo.php
+portal
+portal.asp
+portal.aspx
+portal.bak
+portal.env
+portal.html
+portal.json
+portal.jsp
+portal.old
+portal.php
+portal.sql
+portal.tar.gz
+portal.txt
+portal.xml
+portal.zip
+portal/1
+portal/admin
+portal/backup
+portal/config
+portal/config.php
+portal/data
+portal/db
+portal/dev
+portal/download
+portal/export
+portal/import
+portal/index
+portal/index.html
+portal/index.php
+portal/list
+portal/login
+portal/logs
+portal/old
+portal/readme.txt
+portal/robots.txt
+portal/settings
+portal/test
+portal/tmp
+portal/upload
+portal/users
+private
+profile
+profile.asp
+profile.aspx
+profile.bak
+profile.env
+profile.html
+profile.json
+profile.jsp
+profile.old
+profile.php
+profile.sql
+profile.tar.gz
+profile.txt
+profile.xml
+profile.zip
+prometheus
+public
+readiness
+register
+register.asp
+register.aspx
+register.bak
+register.env
+register.html
+register.json
+register.jsp
+register.old
+register.php
+register.sql
+register.tar.gz
+register.txt
+register.xml
+register.zip
+requirements.txt
+reset
+robots.asp
+robots.aspx
+robots.bak
+robots.env
+robots.html
+robots.json
+robots.jsp
+robots.old
+robots.php
+robots.sql
+robots.tar.gz
+robots.txt
+robots.xml
+robots.zip
+root
+rss
+sass
+search
+search.asp
+search.aspx
+search.bak
+search.env
+search.html
+search.json
+search.jsp
+search.old
+search.php
+search.sql
+search.tar.gz
+search.txt
+search.xml
+search.zip
+secret
+secrets
+secure
+secure/login
+server-info
+server-status
+server/status
+service-worker.js
+setup
+setup.asp
+setup.aspx
+setup.bak
+setup.env
+setup.html
+setup.json
+setup.jsp
+setup.old
+setup.php
+setup.sql
+setup.tar.gz
+setup.txt
+setup.xml
+setup.zip
+shell.php
+signin
+signup
+site.zip
+sitemap.asp
+sitemap.aspx
+sitemap.bak
+sitemap.env
+sitemap.html
+sitemap.json
+sitemap.jsp
+sitemap.old
+sitemap.php
+sitemap.sql
+sitemap.tar.gz
+sitemap.txt
+sitemap.xml
+sitemap.zip
+source.zip
+src
+src.zip
+ssh
+staging
+staging/1
+staging/admin
+staging/backup
+staging/config
+staging/config.php
+staging/data
+staging/db
+staging/dev
+staging/download
+staging/export
+staging/import
+staging/index
+staging/index.html
+staging/index.php
+staging/list
+staging/login
+staging/logs
+staging/old
+staging/readme.txt
+staging/robots.txt
+staging/settings
+staging/test
+staging/tmp
+staging/upload
+staging/users
+static
+static/1
+static/admin
+static/backup
+static/config
+static/config.php
+static/data
+static/db
+static/dev
+static/download
+static/export
+static/import
+static/index
+static/index.html
+static/index.php
+static/list
+static/login
+static/logs
+static/old
+static/readme.txt
+static/robots.txt
+static/settings
+static/test
+static/tmp
+static/upload
+static/users
+stats
+status
+status.asp
+status.aspx
+status.bak
+status.env
+status.html
+status.json
+status.jsp
+status.old
+status.php
+status.sql
+status.tar.gz
+status.txt
+status.xml
+status.zip
+storage
+support
+swagger
+swagger.json
+system
+system/1
+system/admin
+system/backup
+system/config
+system/config.php
+system/data
+system/db
+system/dev
+system/download
+system/export
+system/import
+system/index
+system/index.html
+system/index.php
+system/list
+system/login
+system/logs
+system/old
+system/readme.txt
+system/robots.txt
+system/settings
+system/test
+system/tmp
+system/upload
+system/users
+temp
+temp.asp
+temp.aspx
+temp.bak
+temp.env
+temp.html
+temp.json
+temp.jsp
+temp.old
+temp.php
+temp.sql
+temp.tar.gz
+temp.txt
+temp.xml
+temp.zip
+test
+test.asp
+test.aspx
+test.bak
+test.env
+test.html
+test.json
+test.jsp
+test.old
+test.php
+test.sql
+test.tar.gz
+test.txt
+test.xml
+test.zip
+test/1
+test/admin
+test/backup
+test/config
+test/config.php
+test/data
+test/db
+test/dev
+test/download
+test/export
+test/import
+test/index
+test/index.html
+test/index.php
+test/list
+test/login
+test/logs
+test/old
+test/readme.txt
+test/robots.txt
+test/settings
+test/test
+test/tmp
+test/upload
+test/users
+tests
+tmp
+tmp/2023
+tmp/2023.zip
+tmp/2024
+tmp/2024.zip
+tmp/2025
+tmp/2025.zip
+tmp/2026
+tmp/2026.zip
+token
+tokens
+tools
+upload
+upload.asp
+upload.aspx
+upload.bak
+upload.env
+upload.html
+upload.json
+upload.jsp
+upload.old
+upload.php
+upload.sql
+upload.tar.gz
+upload.txt
+upload.xml
+upload.zip
+uploads
+uploads/1
+uploads/admin
+uploads/backup
+uploads/config
+uploads/config.php
+uploads/data
+uploads/db
+uploads/dev
+uploads/download
+uploads/export
+uploads/files
+uploads/import
+uploads/index
+uploads/index.html
+uploads/index.php
+uploads/list
+uploads/login
+uploads/logs
+uploads/old
+uploads/readme.txt
+uploads/robots.txt
+uploads/settings
+uploads/test
+uploads/tmp
+uploads/upload
+uploads/users
+user
+user.asp
+user.aspx
+user.bak
+user.env
+user.html
+user.json
+user.jsp
+user.old
+user.php
+user.sql
+user.tar.gz
+user.txt
+user.xml
+user.zip
+user/1
+user/admin
+user/backup
+user/config
+user/config.php
+user/data
+user/db
+user/dev
+user/download
+user/export
+user/import
+user/index
+user/index.html
+user/index.php
+user/list
+user/login
+user/logs
+user/old
+user/readme.txt
+user/robots.txt
+user/settings
+user/test
+user/tmp
+user/upload
+user/users
+users
+users.asp
+users.aspx
+users.bak
+users.env
+users.html
+users.json
+users.jsp
+users.old
+users.php
+users.sql
+users.tar.gz
+users.txt
+users.xml
+users.zip
+users/1
+users/admin
+users/backup
+users/config
+users/config.php
+users/data
+users/db
+users/dev
+users/download
+users/export
+users/import
+users/index
+users/index.html
+users/index.php
+users/list
+users/login
+users/logs
+users/old
+users/readme.txt
+users/robots.txt
+users/settings
+users/test
+users/tmp
+users/upload
+users/users
+v1
+v2
+v2/api-docs
+var
+vendor
+web
+web.config
+webhook
+webhooks
+welcome
+wp-admin
+wp-config.php
+wp-config.php.bak
+wp-content
+wp-includes
+www
+www.zip
+xmlrpc.php
+yarn.lock
+""".split()
+
 COMMON_WORDLIST = [
     "www", "api", "app", "dev", "staging", "stage", "test", "admin", "portal",
     "mail", "vpn", "git", "ci", "cdn", "static", "docs", "blog", "shop",
@@ -375,7 +1992,293 @@ def scan_ports(ip, ports, timeout, threads):
 
 
 # --------------------------------------------------------------------------- #
-# 5. nuclei (optional)
+# 5. path brute-force (optional)
+# --------------------------------------------------------------------------- #
+DIR_NOISE = {404, 410}          # a path answering one of these is treated as missing
+DIR_MAX_WORKERS = 10            # cap, whatever --threads says
+DIR_MAX_ERRORS = 15             # stop after this many network errors in a row
+DIR_BLOCK_LIMIT = 40            # identical 403/429/503 pages this many times = a block
+
+
+def load_wordlist(path=None):
+    """The bundled list, or a file of one path per line."""
+    if path:
+        with open(path, encoding="utf-8") as handle:
+            items = [line.strip().lstrip("/") for line in handle]
+        items = [i for i in items if i and not i.startswith("#")]
+    else:
+        items = DIR_WORDLIST
+    return list(dict.fromkeys(items))
+
+
+def _dir_request(url, timeout):
+    """One GET, returning status, size and redirect target without keeping the body."""
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            body = resp.read(65536)
+            length = resp.headers.get("Content-Length")
+            return {"status": resp.status, "size": int(length) if length and length.isdigit() else len(body),
+                    "redirect": "", "error": ""}
+    except urllib.error.HTTPError as exc:
+        try:
+            body = exc.read(65536)
+        except Exception:
+            body = b""
+        headers = exc.headers
+        length = headers.get("Content-Length") if headers else None
+        return {"status": exc.code,
+                "size": int(length) if length and length.isdigit() else len(body),
+                "redirect": (headers.get("Location", "") if headers else ""), "error": ""}
+    except Exception as exc:
+        return {"status": 0, "size": 0, "redirect": "", "error": type(exc).__name__}
+
+
+def human_size(count):
+    for unit in ("B", "kB", "MB"):
+        if count < 1024 or unit == "MB":
+            return f"{count:.0f} {unit}" if unit == "B" else f"{count / 1.0:.1f} {unit}"
+        count /= 1024.0
+    return f"{count:.1f} MB"
+
+
+def dir_brute(hosts, paths, timeout, threads, quiet=False):
+    """GET every path on every live host and keep what is not a 404.
+
+    A random path is requested first: if the site answers it with a 200 of a
+    given size, results of that shape are dropped as soft-404 noise. The scan
+    stops early on HTTP 429 or on a run of network errors, and if most answers
+    come back 403/429/503 the host is treated as blocking automated traffic and
+    none of those paths are reported.
+    """
+    results, notes = [], []
+    workers = max(1, min(threads, DIR_MAX_WORKERS))
+    for host in hosts:
+        if not host.alive:
+            continue
+        base = f"{host.scheme or 'https'}://{host.name}"
+        nonce = "".join(random.choice(string.ascii_lowercase) for _ in range(12))
+        baseline = _dir_request(f"{base}/{nonce}", timeout)
+        soft = baseline["status"] == 200
+        pool = futures.ThreadPoolExecutor(max_workers=workers)
+        pending = {pool.submit(_dir_request, f"{base}/{path}", timeout): path for path in paths}
+        errors, statuses, blocked, host_rows = 0, {}, None, []
+        try:
+            for future in futures.as_completed(pending):
+                path = pending[future]
+                try:
+                    row = future.result()
+                except Exception:
+                    row = {"status": 0, "size": 0, "redirect": "", "error": "worker"}
+                if row["error"]:
+                    errors += 1
+                    if errors >= DIR_MAX_ERRORS:
+                        notes.append(f"stopped after {DIR_MAX_ERRORS} network errors")
+                        break
+                    continue
+                errors = 0
+                if row["status"] == 429:
+                    notes.append("stopped on HTTP 429 (rate limited)")
+                    break
+                statuses[row["status"]] = statuses.get(row["status"], 0) + 1
+                if row["status"] in (403, 429, 503) and statuses[row["status"]] >= DIR_BLOCK_LIMIT:
+                    blocked = row["status"]
+                    notes.append(f"stopped: HTTP {row['status']} repeated {statuses[row['status']]} times "
+                                 f"(rate limiting or a WAF)")
+                    break
+                if row["status"] in DIR_NOISE:
+                    continue
+                if soft and row["status"] == 200 and abs(row["size"] - baseline["size"]) <= 64:
+                    continue
+                host_rows.append({"host": host.name, "path": "/" + path, "status": row["status"],
+                                  "size": row["size"], "redirect": row["redirect"]})
+        finally:
+            for future in pending:
+                future.cancel()
+            pool.shutdown(wait=False, cancel_futures=True)
+
+        total = sum(statuses.values())
+        drop = {blocked} if blocked else set()
+        for code in (403, 429, 503):
+            if statuses.get(code, 0) >= 25 and statuses[code] >= 0.5 * max(total, 1):
+                drop.add(code)
+                notes.append(f"{statuses[code]}/{total} requests came back {code}: the host is blocking "
+                             f"automated traffic, so those paths are not reported as directories")
+        results.extend(r for r in host_rows if r["status"] not in drop)
+    results.sort(key=lambda r: (r["status"], r["path"]))
+    return results, "; ".join(dict.fromkeys(notes))
+
+
+# --------------------------------------------------------------------------- #
+# 6. parameter discovery (optional)
+# --------------------------------------------------------------------------- #
+PARAM_NAMES = """id page user user_id file path url redirect next q s search cat category product
+item order debug admin test lang view action cmd exec template include dir download doc name email
+token api_key key callback host target ref type mode format sort filter limit offset role uid pid
+cid mid slug code message comment content data json xml src dest from to""".split()
+PARAM_VALUE = "reconkit1"
+PARAM_MAX_URLS = 5
+PARAM_MAX_WORKERS = 5
+
+
+def _snapshot(url, timeout):
+    """Status, byte count and a hash of the first 8 kB of one response."""
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            body = resp.read(8192)
+            return {"status": resp.status, "size": len(body),
+                    "fingerprint": hashlib.sha1(body).hexdigest(), "error": ""}
+    except urllib.error.HTTPError as exc:
+        try:
+            body = exc.read(8192)
+        except Exception:
+            body = b""
+        return {"status": exc.code, "size": len(body),
+                "fingerprint": hashlib.sha1(body).hexdigest(), "error": ""}
+    except Exception as exc:
+        return {"status": 0, "size": 0, "fingerprint": "", "error": type(exc).__name__}
+
+
+def param_scan(urls, timeout, threads, quiet=False):
+    """Add ?name=value to each URL and keep the names that change the answer.
+
+    Each URL is requested twice first. If those two identical requests differ,
+    the page is dynamic and no parameter comparison is made for it, so a
+    rotating nonce cannot look like a finding.
+    """
+    found, notes = [], []
+    workers = max(1, min(threads, PARAM_MAX_WORKERS))
+    for url in urls:
+        first = _snapshot(url, timeout)
+        second = _snapshot(url, timeout)
+        if first["error"] or first["status"] == 0:
+            continue
+        if first["fingerprint"] != second["fingerprint"] or first["status"] != second["status"]:
+            notes.append(f"{url}: changes between two identical requests, comparison skipped")
+            continue
+        joiner = "&" if "?" in url else "?"
+
+        def probe(name):
+            return name, _snapshot(f"{url}{joiner}{name}={PARAM_VALUE}", timeout)
+
+        pool = futures.ThreadPoolExecutor(max_workers=workers)
+        pending = [pool.submit(probe, name) for name in PARAM_NAMES]
+        try:
+            for future in futures.as_completed(pending):
+                name, row = future.result()
+                if row["error"]:
+                    continue
+                if row["status"] in (429, 503):
+                    notes.append("stopped on HTTP 429/503 while probing parameters")
+                    return found, "; ".join(dict.fromkeys(notes))
+                if row["status"] == first["status"] and row["fingerprint"] == first["fingerprint"]:
+                    continue
+                found.append({"url": url, "param": name,
+                              "baseline": f"{first['status']} {first['size']}B",
+                              "with_param": f"{row['status']} {row['size']}B",
+                              "changed": "status" if row["status"] != first["status"] else "body"})
+        finally:
+            for future in pending:
+                future.cancel()
+            pool.shutdown(wait=False, cancel_futures=True)
+    return found, "; ".join(dict.fromkeys(notes))
+
+
+# --------------------------------------------------------------------------- #
+# 7. exposed-file checks (optional)
+# --------------------------------------------------------------------------- #
+EXPOSED_PATHS = [
+    (".git/HEAD", "git"), (".git/config", "git"), (".env", "env"), (".env.local", "env"),
+    (".env.production", "env"), ("config.php", "php"), ("config.php.bak", "php"),
+    ("wp-config.php", "php"), ("wp-config.php.bak", "php"), ("backup.zip", "zip"),
+    ("backup.tar.gz", "gzip"), ("backup.sql", "sql"), ("db.sql", "sql"), ("dump.sql", "sql"),
+    (".DS_Store", "dsstore"), (".htpasswd", "htpasswd"), (".svn/entries", "svn"),
+    ("web.config", "config"), ("package.json", "json"), ("composer.lock", "json"),
+    ("id_rsa", "key"), ("docker-compose.yml", "yaml"), ("phpinfo.php", "phpinfo"),
+    ("server-status", "apache"), (".aws/credentials", "aws"),
+    ("storage/logs/laravel.log", "log"), (".idea/workspace.xml", "xml"), (".npmrc", "env"),
+]
+
+
+def _check_exposed(kind, body):
+    """Does the body actually look like the file we asked for?"""
+    text = body.decode("utf-8", "replace")
+    if kind == "git":
+        return "ref:" in text or "[core]" in text
+    if kind == "env":
+        return bool(re.search(r"^[A-Za-z_][A-Za-z0-9_]*=", text, re.M))
+    if kind == "php":
+        return "<?php" in text
+    if kind == "zip":
+        return body[:2] == b"PK"
+    if kind == "gzip":
+        return body[:2] == b"\x1f\x8b"
+    if kind == "sql":
+        return "create table" in text.lower() or "insert into" in text.lower()
+    if kind == "dsstore":
+        return body[:4] == b"\x00\x00\x00\x01"
+    if kind == "htpasswd":
+        return bool(re.search(r"^[^:\s]+:\$", text, re.M))
+    if kind == "svn":
+        return "svn" in text.lower() or text.strip().startswith("dir")
+    if kind == "config":
+        return "<configuration" in text or text.strip().startswith("<?xml")
+    if kind == "json":
+        return text.strip().startswith("{")
+    if kind == "key":
+        return "PRIVATE KEY" in text
+    if kind == "yaml":
+        return "services:" in text or "version:" in text
+    if kind == "phpinfo":
+        return "php version" in text.lower() or "phpinfo()" in text
+    if kind == "apache":
+        return "server status" in text.lower() or "requests currently being processed" in text.lower()
+    if kind == "aws":
+        return "[default]" in text or "aws_access_key_id" in text
+    if kind == "log":
+        return bool(re.search(r"\.(ERROR|WARNING|INFO)", text))
+    if kind == "xml":
+        return text.strip().startswith("<?xml")
+    return bool(text.strip())
+
+
+def exposed_scan(hosts, timeout, quiet=False):
+    """Request the well-known sensitive paths and keep only real content.
+
+    A 200 alone is not enough: the body has to look like the file that was
+    asked for, otherwise it is reported as a note, never as a finding.
+    """
+    found, notes = [], []
+    for host in hosts:
+        if not host.alive:
+            continue
+        base = f"{host.scheme or 'https'}://{host.name}"
+        for path, kind in EXPOSED_PATHS:
+            req = urllib.request.Request(f"{base}/{path}", headers={"User-Agent": USER_AGENT})
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    body = resp.read(4096)
+                    status = resp.status
+            except urllib.error.HTTPError as exc:
+                if exc.code == 429:
+                    notes.append("stopped on HTTP 429")
+                    return found, "; ".join(dict.fromkeys(notes))
+                continue
+            except Exception:
+                continue
+            if status != 200 or not body:
+                continue
+            if not _check_exposed(kind, body):
+                notes.append(f"{host.name}/{path}: 200 but the content is not a {kind} file")
+                continue
+            found.append({"host": host.name, "path": "/" + path, "status": status,
+                          "size": len(body), "check": kind})
+    return found, "; ".join(dict.fromkeys(notes))
+
+
+# --------------------------------------------------------------------------- #
+# 8. nuclei (optional)
 # --------------------------------------------------------------------------- #
 def nuclei_version(binary):
     import subprocess
@@ -442,9 +2345,124 @@ def run_nuclei(urls, limit_seconds):
 
 
 # --------------------------------------------------------------------------- #
+# 9. report export
+# --------------------------------------------------------------------------- #
+def _h(value):
+    import html as _html
+
+    return _html.escape(str(value))
+
+
+def write_reports(payload, out_dir="."):
+    """Write a self-contained HTML report and a markdown copy. Returns both paths."""
+    stamp = time.strftime("%Y%m%d-%H%M")
+    name = re.sub(r"[^A-Za-z0-9.-]+", "_", payload["target"])
+    base = os.path.join(out_dir, f"reconkit-report-{name}-{stamp}")
+    hosts = payload["hosts"]
+    dirs = payload.get("dirs") or []
+    params = payload.get("params") or []
+    exposed = payload.get("exposed") or []
+    nuclei = payload.get("nuclei") or {}
+    findings = nuclei.get("findings") or []
+
+    host_rows = "".join(
+        f"<tr><td>{_h(h['name'])}</td><td>{h['status'] or '-'}</td><td>{_h(h['scheme'] or '-')}</td>"
+        f"<td>{_h(h['server'] or '-')}</td><td>{_h(', '.join(h['tech']) or '-')}</td>"
+        f"<td>{_h(h['title'] or h['error'] or '-')}</td></tr>" for h in hosts) or "<tr><td colspan=6>none</td></tr>"
+    port_rows = "".join(
+        f"<tr><td>{_h(h['name'])}</td><td>{', '.join(str(p) for p in h['ports']) or 'none'}</td></tr>"
+        for h in hosts) or "<tr><td colspan=2>none</td></tr>"
+    dir_rows = "".join(
+        f"<tr><td>{_h(d['host'] + d['path'])}</td><td>{d['status']}</td><td>{human_size(d['size'])}</td>"
+        f"<td>{_h(d['redirect'] or '-')}</td></tr>" for d in dirs) or "<tr><td colspan=4>none</td></tr>"
+    param_rows = "".join(
+        f"<tr><td>{_h(pa['url'])}</td><td>{_h(pa['param'])}</td><td>{_h(pa['baseline'])}</td>"
+        f"<td>{_h(pa['with_param'])}</td><td>{_h(pa['changed'])}</td></tr>" for pa in params) or "<tr><td colspan=5>none</td></tr>"
+    exposed_rows = "".join(
+        f"<tr><td>{_h(e['host'] + e['path'])}</td><td>{e['status']}</td><td>{human_size(e['size'])}</td>"
+        f"<td>{_h(e['check'])}</td></tr>" for e in exposed) or "<tr><td colspan=4>none</td></tr>"
+    nuclei_rows = "".join(
+        f"<tr><td>{_h(f['severity'])}</td><td>{_h(f['template'])}</td><td>{_h(f['name'])}</td>"
+        f"<td>{_h(f['matched_at'])}</td></tr>" for f in findings) or "<tr><td colspan=4>none</td></tr>"
+    nuclei_line = (f"nuclei {nuclei.get('version') or ''}, {len(findings)} finding(s)"
+                   if nuclei.get("ran") else "not run")
+
+    html = f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>reconkit report - {_h(payload['target'])}</title>
+<style>
+ body {{ font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        color: #1d2430; max-width: 980px; margin: 0 auto; padding: 32px 20px 60px; }}
+ h1 {{ font-size: 26px; margin: 0 0 4px; }}
+ .sub {{ color: #667085; margin: 0 0 24px; }}
+ h2 {{ font-size: 18px; margin: 32px 0 8px; border-bottom: 1px solid #e4e7ec; padding-bottom: 6px; }}
+ table {{ border-collapse: collapse; width: 100%; font-size: 13px; }}
+ th, td {{ text-align: left; padding: 6px 8px; border-bottom: 1px solid #eef0f3; vertical-align: top; }}
+ th {{ background: #f7f8fa; font-weight: 600; }}
+ code {{ background: #f4f5f7; padding: 1px 5px; border-radius: 4px; font-size: 12px; }}
+ .note {{ color: #667085; font-size: 12px; margin-top: 6px; }}
+</style></head><body>
+<h1>reconkit report</h1>
+<p class="sub">{_h(payload['target'])} &middot; {_h(payload['scanned_at'])} &middot; reconkit {_h(payload['tool']['version'])}</p>
+<h2>Summary</h2>
+<table>
+ <tr><th>Hosts alive</th><td>{sum(1 for h in hosts if h['status'])}/{len(hosts)}</td></tr>
+ <tr><th>Open ports</th><td>{sum(len(h['ports']) for h in hosts)}</td></tr>
+ <tr><th>Directories found</th><td>{len(dirs)}</td></tr>
+ <tr><th>Parameters that changed a response</th><td>{len(params)}</td></tr>
+ <tr><th>Exposed files</th><td>{len(exposed)}</td></tr>
+ <tr><th>Nuclei</th><td>{_h(nuclei_line)}</td></tr>
+</table>
+<h2>Hosts</h2>
+<table><tr><th>Host</th><th>Status</th><th>Scheme</th><th>Server</th><th>Tech</th><th>Title</th></tr>{host_rows}</table>
+<h2>Open ports</h2>
+<table><tr><th>Host</th><th>Ports</th></tr>{port_rows}</table>
+<h2>Directories</h2>
+<table><tr><th>Path</th><th>Status</th><th>Size</th><th>Redirect</th></tr>{dir_rows}</table>
+<h2>Parameters</h2>
+<table><tr><th>URL</th><th>Parameter</th><th>Baseline</th><th>With parameter</th><th>Changed</th></tr>{param_rows}</table>
+<h2>Exposed files</h2>
+<table><tr><th>Path</th><th>Status</th><th>Size</th><th>Content check</th></tr>{exposed_rows}</table>
+<h2>Nuclei findings</h2>
+<table><tr><th>Severity</th><th>Template</th><th>Name</th><th>Matched at</th></tr>{nuclei_rows}</table>
+<p class="note">Generated by reconkit {_h(payload['tool']['version'])}. Only what the server actually answered is
+listed here; nothing is inferred. Use it only on systems you own or are authorised to test.</p>
+</body></html>
+"""
+    html_path = base + ".html"
+    with open(html_path, "w", encoding="utf-8") as handle:
+        handle.write(html)
+
+    md = [f"# reconkit report - {payload['target']}", "",
+          f"- Scanned: {payload['scanned_at']}",
+          f"- Tool: reconkit {payload['tool']['version']}",
+          f"- Hosts alive: {sum(1 for h in hosts if h['status'])}/{len(hosts)}",
+          f"- Open ports: {sum(len(h['ports']) for h in hosts)}",
+          f"- Directories: {len(dirs)} | Parameters: {len(params)} | Exposed files: {len(exposed)}",
+          f"- Nuclei: {nuclei_line}", "", "## Hosts", "",
+          "| Host | Status | Scheme | Server | Tech | Title |", "| --- | --- | --- | --- | --- | --- |"]
+    for h in hosts:
+        md.append(f"| {h['name']} | {h['status'] or '-'} | {h['scheme'] or '-'} | {h['server'] or '-'} | "
+                  f"{', '.join(h['tech']) or '-'} | {h['title'] or h['error'] or '-'} |")
+    md += ["", "## Directories", "", "| Path | Status | Size | Redirect |", "| --- | --- | --- | --- |"]
+    md += [f"| {d['host'] + d['path']} | {d['status']} | {human_size(d['size'])} | {d['redirect'] or '-'} |" for d in dirs] or ["| none | | | |"]
+    md += ["", "## Parameters", "", "| URL | Parameter | Baseline | With parameter | Changed |", "| --- | --- | --- | --- | --- |"]
+    md += [f"| {pa['url']} | {pa['param']} | {pa['baseline']} | {pa['with_param']} | {pa['changed']} |" for pa in params] or ["| none | | | | |"]
+    md += ["", "## Exposed files", "", "| Path | Status | Size | Check |", "| --- | --- | --- | --- |"]
+    md += [f"| {e['host'] + e['path']} | {e['status']} | {human_size(e['size'])} | {e['check']} |" for e in exposed] or ["| none | | | |"]
+    md += ["", "## Nuclei findings", "", "| Severity | Template | Name | Matched at |", "| --- | --- | --- | --- |"]
+    md += [f"| {f['severity']} | {f['template']} | {f['name']} | {f['matched_at']} |" for f in findings] or ["| none | | | |"]
+    md += ["", "_Only what the server answered is listed; nothing is inferred._", ""]
+    md_path = base + ".md"
+    with open(md_path, "w", encoding="utf-8") as handle:
+        handle.write("\n".join(md))
+    return {"html": html_path, "markdown": md_path}
+
+
+# --------------------------------------------------------------------------- #
 # reporting
 # --------------------------------------------------------------------------- #
-def print_summary(domain, hosts, ports, elapsed, nuclei=None):
+def print_summary(domain, hosts, ports, elapsed, nuclei=None, dirs=None, params=None, exposed=None):
     width = max([len(h.name) for h in hosts] + [12])
     tech_width = 28
     print()
@@ -473,6 +2491,12 @@ def print_summary(domain, hosts, ports, elapsed, nuclei=None):
                 print(f"{host.name:<{width}}  none of {','.join(str(p) for p in ports)}")
     alive = sum(1 for h in hosts if h.alive)
     line = f"summary: {alive}/{len(hosts)} alive, {sum(len(h.ports) for h in hosts)} open port(s)"
+    if dirs is not None:
+        line += f", {len(dirs)} path(s)"
+    if params is not None:
+        line += f", {len(params)} parameter(s)"
+    if exposed is not None:
+        line += f", {len(exposed)} exposed file(s)"
     if nuclei and nuclei.get("ran"):
         if nuclei.get("installed"):
             line += f", {len(nuclei['findings'])} nuclei finding(s)"
@@ -488,6 +2512,43 @@ def print_summary(domain, hosts, ports, elapsed, nuclei=None):
         print("-" * min(100, width + 2 + 60))
         for host in with_tech:
             print(f"{host.name:<{width}}  {', '.join(host.tech)}")
+
+    if dirs is not None:
+        print()
+        print(f"DIRECTORIES ({len(dirs)} found)")
+        print("-" * min(100, width + 46))
+        if dirs:
+            print(f"{'PATH':<{width + 22}}  {'STATUS':>6}  {'SIZE':>9}  REDIRECT")
+            for row in dirs:
+                path = row["host"] + row["path"]
+                if len(path) > width + 22:
+                    path = path[: width + 19] + "..."
+                print(f"{path:<{width + 22}}  {row['status']:>6}  {human_size(row['size']):>9}  "
+                      f"{row['redirect'] or '-'}")
+        else:
+            print("no path answered with anything other than 404/410")
+
+    if params is not None:
+        print()
+        print(f"PARAMETERS ({len(params)} changed the response)")
+        print("-" * min(100, width + 46))
+        if params:
+            for row in params:
+                print(f"{row['url']}?{row['param']}  {row['baseline']} -> {row['with_param']} "
+                      f"({row['changed']} changed)")
+        else:
+            print("none")
+
+    if exposed is not None:
+        print()
+        print(f"EXPOSED FILES ({len(exposed)} confirmed by content)")
+        print("-" * min(100, width + 46))
+        if exposed:
+            for row in exposed:
+                print(f"{row['host'] + row['path']:<{width + 22}}  {row['status']:>6}  "
+                      f"{human_size(row['size']):>9}  {row['check']}")
+        else:
+            print("none")
 
     if nuclei and nuclei.get("ran") and not nuclei.get("installed"):
         print()
@@ -527,6 +2588,19 @@ def parse_args(argv):
     parser.add_argument("--timeout", type=float, default=5.0, help="per-request timeout in seconds (default: 5)")
     parser.add_argument("--limit", type=int, default=200, help="max hosts to probe (default: 200)")
     parser.add_argument("--enum-only", action="store_true", help="list subdomains and stop")
+    parser.add_argument("--dir-brute", action="store_true",
+                        help="also request common paths on each live host (bundled list, "
+                             "override with --dir-wordlist)")
+    parser.add_argument("--dir-wordlist",
+                        help="file of paths, one per line, to use instead of the bundled list")
+    parser.add_argument("--params", action="store_true",
+                        help="probe common parameter names on live pages and report the ones "
+                             "that change the response")
+    parser.add_argument("--exposed", action="store_true",
+                        help="check well-known sensitive files (.git/HEAD, .env, backups) and keep "
+                             "only the ones whose content really matches")
+    parser.add_argument("--no-report", action="store_true",
+                        help="do not write the HTML and markdown report (written by default)")
     parser.add_argument("--nuclei", action="store_true",
                         help="also run nuclei against the live hosts with its default templates")
     parser.add_argument("--nuclei-timeout", type=float, default=300,
@@ -540,7 +2614,11 @@ def main(argv=None):
     args = parse_args(argv)
     started = time.time()
     ports = [int(p) for p in args.ports.split(",") if p.strip().isdigit()] if args.ports else []
-    total_steps = 5 if (args.nuclei and not args.enum_only) else 4
+    total_steps = 4
+    for wanted in (args.dir_brute, args.params, args.exposed, args.nuclei):
+        if wanted and not args.enum_only:
+            total_steps += 1
+    step = 4
 
     if args.hosts_file:
         with open(args.hosts_file, encoding="utf-8") as handle:
@@ -585,6 +2663,44 @@ def main(argv=None):
     else:
         log(f"4/{total_steps}", "port scan skipped", args.quiet)
 
+    dirs = None
+    if args.dir_brute:
+        wordlist = load_wordlist(args.dir_wordlist)
+        live = [h for h in hosts if h.alive and h.status not in (403, 429, 503)]
+        if len(live) < sum(1 for h in hosts if h.alive):
+            log(f"{step + 1}/{total_steps}",
+                "dirs ......... skipped a host that answered 403/429 at probe time (blocked)", args.quiet)
+        dirs, dir_note = dir_brute(live, wordlist, min(args.timeout, 3.0), args.threads, args.quiet)
+        step += 1
+        note = f" ({dir_note})" if dir_note else ""
+        log(f"{step}/{total_steps}",
+            f"dirs ......... {len(wordlist)} path(s) x {len(live)} host(s) -> {len(dirs)} found{note}",
+            args.quiet)
+
+    params = None
+    if args.params:
+        targets = [f"{h.scheme or 'https'}://{h.name}/" for h in hosts
+                   if h.alive and h.status not in (403, 429, 503)]
+        for row in (dirs or []):
+            if row["status"] == 200:
+                targets.append(f"https://{row['host']}{row['path']}")
+        targets = list(dict.fromkeys(targets))[:PARAM_MAX_URLS]
+        params, param_note = param_scan(targets, min(args.timeout, 3.0), args.threads, args.quiet)
+        step += 1
+        note = f" ({param_note})" if param_note else ""
+        log(f"{step}/{total_steps}",
+            f"params ....... {len(targets)} url(s) x {len(PARAM_NAMES)} names -> {len(params)} changed{note}",
+            args.quiet)
+
+    exposed = None
+    if args.exposed:
+        exposed, exposed_note = exposed_scan(
+            [h for h in hosts if h.alive and h.status not in (403, 429, 503)], min(args.timeout, 3.0))
+        step += 1
+        note = f" ({exposed_note})" if exposed_note else ""
+        log(f"{step}/{total_steps}",
+            f"exposed ...... {len(EXPOSED_PATHS)} path(s) -> {len(exposed)} confirmed{note}", args.quiet)
+
     nuclei_result = {"ran": False, "installed": False, "version": "", "findings": []}
     if args.nuclei:
         live_urls = [f"{h.scheme or 'https'}://{h.name}/" for h in hosts if h.alive]
@@ -595,19 +2711,26 @@ def main(argv=None):
             "version": version,
             "findings": findings,
         }
-        log(f"5/{total_steps}", f"nuclei ....... {note}", args.quiet)
+        step += 1
+        log(f"{step}/{total_steps}", f"nuclei ....... {note}", args.quiet)
 
-    print_summary(domain, hosts, ports, time.time() - started, nuclei_result)
+    print_summary(domain, hosts, ports, time.time() - started, nuclei_result, dirs, params, exposed)
 
+    payload = {
+        "target": domain,
+        "tool": {"name": "reconkit", "version": VERSION},
+        "scanned_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "ports_tested": ports,
+        "hosts": [asdict(h) for h in hosts],
+        "dirs": dirs or [],
+        "params": params or [],
+        "exposed": exposed or [],
+        "nuclei": nuclei_result,
+    }
+    if not args.no_report:
+        payload["report"] = write_reports(payload)
+        log("out", f"report written to {payload['report']['html']}", args.quiet)
     if args.json_out:
-        payload = {
-            "target": domain,
-            "tool": {"name": "reconkit", "version": VERSION},
-            "scanned_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            "ports_tested": ports,
-            "hosts": [asdict(h) for h in hosts],
-            "nuclei": nuclei_result,
-        }
         with open(args.json_out, "w", encoding="utf-8") as handle:
             json.dump(payload, handle, indent=2)
         log("out", f"json written to {args.json_out}", args.quiet)
