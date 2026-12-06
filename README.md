@@ -47,6 +47,11 @@ reconkit.py -d example.com [options]
   --timeout             per-request timeout in seconds (default: 5)
   --limit               max hosts to probe (default: 200)
   --enum-only           list subdomains and stop, no probing or scanning
+  --dir-brute           request common paths on each live host (bundled list)
+  --dir-wordlist        file of paths to use instead of the bundled list
+  --params              probe common parameter names on live pages
+  --exposed             check well-known sensitive files (.git/HEAD, .env, backups)
+  --no-report           skip the HTML and markdown report (written by default)
   --nuclei              also run nuclei against the live hosts (default templates)
   --nuclei-timeout      overall limit for the nuclei run in seconds (default: 300)
   -o, --json-out        write the full result to this JSON file
@@ -67,6 +72,9 @@ The workflow is [`.github/workflows/recon.yml`](.github/workflows/recon.yml). It
 | `domain` | yes | `appsec-lab.vercel.app` | Domain to scan |
 | `ports` | no | `80,443` | Ports to test; leave empty to skip the port scan |
 | `enum_only` | no | `false` | Only enumerate subdomains, skip probing |
+| `dir_brute` | no | `false` | Also brute-force common paths (bundled list) |
+| `params` | no | `false` | Also probe common parameter names |
+| `exposed` | no | `false` | Also check well-known sensitive files |
 | `nuclei` | no | `false` | Also run nuclei (the runner installs it and its templates first) |
 
 A real run from a GitHub runner (6 December 2026):
@@ -203,6 +211,50 @@ The findings are whatever templates nuclei has installed; the default set is the
 own `-update-templates` puts there. `--nuclei-timeout` caps the whole nuclei phase (default
 300 seconds) so a large template set cannot stall the run.
 
+## Path brute-force, parameters and exposed files
+
+Three optional phases, each off unless you ask for it.
+
+**`--dir-brute`** requests the bundled list (about 1,600 common paths, in the script itself,
+so there is nothing to download) against every live host. `--dir-wordlist my-list.txt` uses
+your own file instead, one path per line. A random path is requested first, so a site that
+answers everything with a 200 of the same size does not produce a page of fake hits. Only
+responses that are not 404/410 are kept, with status, size and redirect target.
+
+**`--params`** adds `?name=reconkit1` for 63 common parameter names (`id`, `page`, `user`,
+`file`, `url`, `redirect`, `debug` and so on) to each live page and to the directories that
+answered 200, up to five URLs. A parameter is reported only when the status or the body
+actually differs from the baseline. Each URL is requested twice first: if those two
+identical requests already differ, the page is dynamic and no parameter comparison is made
+for it, so a rotating nonce cannot look like a finding.
+
+**`--exposed`** asks for 28 well-known sensitive paths (`.git/HEAD`, `.git/config`, `.env`,
+`config.php.bak`, `wp-config.php.bak`, `backup.zip`, `backup.sql`, `.DS_Store`, `.htpasswd`,
+`id_rsa`, `.aws/credentials`, `phpinfo.php` and similar). A 200 alone is not reported: the
+body has to look like the file that was asked for (`.git/HEAD` starts with `ref:`, a zip
+starts with `PK`, an `.env` has `KEY=` lines). Anything that answers 200 without matching
+content is listed as a note, never as a finding.
+
+All three respect the same limits: at most 10 worker threads, a 3 second timeout per
+request, an early stop on HTTP 429, and an early stop when the same 403/429/503 block page
+keeps coming back. When most answers from a host are a block page, that host's results are
+dropped and the run says so instead of reporting the block page as a directory.
+
+## Report files
+
+Every run writes two files next to where you ran it, unless `--no-report` is passed:
+
+```
+reconkit-report-appsec-lab.vercel.app-20261206-0432.html
+reconkit-report-appsec-lab.vercel.app-20261206-0432.md
+```
+
+The HTML file is self-contained (inline CSS, no external assets) and holds the target, the
+date, the hosts with their technology, open ports, directories, parameters, exposed files
+and nuclei findings. The markdown file has the same content as tables. In GitHub Actions
+both are attached to the run as the `reconkit-report` artifact, and the run summary prints
+the file name.
+
 ## JSON output
 
 `-o scan.json` writes the same data for other tools:
@@ -227,6 +279,12 @@ own `-update-templates` puts there. `--nuclei-timeout` caps the whole nuclei pha
       "ports": [80, 443]
     }
   ],
+  "dirs": [{"host": "appsec-lab.vercel.app", "path": "/lab", "status": 200, "size": 1450, "redirect": ""}],
+  "params": [{"url": "https://appsec-lab.vercel.app/lab/ssrf", "param": "url",
+              "baseline": "200 1200B", "with_param": "200 1400B", "changed": "body"}],
+  "exposed": [{"host": "appsec-lab.vercel.app", "path": "/.env", "status": 200, "size": 33, "check": "env"}],
+  "report": {"html": "reconkit-report-appsec-lab.vercel.app-20261206-0432.html",
+             "markdown": "reconkit-report-appsec-lab.vercel.app-20261206-0432.md"},
   "nuclei": {
     "ran": true,
     "installed": true,
