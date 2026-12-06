@@ -42,8 +42,9 @@ jobs:
         if: ${{ inputs.nuclei }}
         run: |
           set -euo pipefail
-          version=$(curl -fsSL https://api.github.com/repos/projectdiscovery/nuclei/releases/latest \
-            | grep -m1 '"tag_name"' | cut -d'"' -f4)
+          curl -fsSL -o /tmp/nuclei-release.json \
+            https://api.github.com/repos/projectdiscovery/nuclei/releases/latest
+          version=$(grep -m1 '"tag_name"' /tmp/nuclei-release.json | cut -d'"' -f4)
           echo "installing nuclei ${version}"
           curl -fsSL -o nuclei.zip \
             "https://github.com/projectdiscovery/nuclei/releases/download/${version}/nuclei_${version#v}_linux_amd64.zip"
