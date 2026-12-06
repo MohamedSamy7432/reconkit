@@ -16,6 +16,18 @@ on:
         description: "Only enumerate subdomains (skip the alive probe and port scan)"
         type: boolean
         default: false
+      dir_brute:
+        description: "Also brute-force common paths on each live host (bundled list)"
+        type: boolean
+        default: false
+      params:
+        description: "Also probe common parameter names and report the ones that change a response"
+        type: boolean
+        default: false
+      exposed:
+        description: "Also check well-known sensitive files (.git/HEAD, .env, backups)"
+        type: boolean
+        default: false
       nuclei:
         description: "Also run nuclei against the live hosts (installs nuclei and its templates first)"
         type: boolean
@@ -58,6 +70,9 @@ jobs:
           DOMAIN: ${{ inputs.domain }}
           PORTS: ${{ inputs.ports }}
           ENUM_ONLY: ${{ inputs.enum_only }}
+          DIR_BRUTE: ${{ inputs.dir_brute }}
+          PARAMS: ${{ inputs.params }}
+          EXPOSED: ${{ inputs.exposed }}
           NUCLEI: ${{ inputs.nuclei }}
         run: |
           set -euo pipefail
@@ -69,6 +84,15 @@ jobs:
           fi
           if [ "$ENUM_ONLY" = "true" ]; then
             args+=(--enum-only)
+          fi
+          if [ "$DIR_BRUTE" = "true" ] && [ "$ENUM_ONLY" != "true" ]; then
+            args+=(--dir-brute)
+          fi
+          if [ "$PARAMS" = "true" ] && [ "$ENUM_ONLY" != "true" ]; then
+            args+=(--params)
+          fi
+          if [ "$EXPOSED" = "true" ] && [ "$ENUM_ONLY" != "true" ]; then
+            args+=(--exposed)
           fi
           if [ "$NUCLEI" = "true" ] && [ "$ENUM_ONLY" != "true" ]; then
             args+=(--nuclei)
@@ -82,12 +106,17 @@ jobs:
           DOMAIN: ${{ inputs.domain }}
           PORTS: ${{ inputs.ports }}
           ENUM_ONLY: ${{ inputs.enum_only }}
+          DIR_BRUTE: ${{ inputs.dir_brute }}
+          PARAMS: ${{ inputs.params }}
+          EXPOSED: ${{ inputs.exposed }}
           NUCLEI: ${{ inputs.nuclei }}
         run: |
           {
             echo "### reconkit scan"
             echo
-            echo "domain \`${DOMAIN}\` | ports \`${PORTS:-none}\` | enum_only \`${ENUM_ONLY}\` | nuclei \`${NUCLEI}\`"
+            echo "domain \`${DOMAIN}\` | ports \`${PORTS:-none}\` | enum_only \`${ENUM_ONLY}\` | dir_brute \`${DIR_BRUTE}\` | params \`${PARAMS}\` | exposed \`${EXPOSED}\` | nuclei \`${NUCLEI}\`"
+            echo
+            echo "report: \`$(ls reconkit-report-*.html 2>/dev/null | head -1 || echo none)\`"
             echo
             echo '```'
             cat recon.log 2>/dev/null || echo "no output captured"
@@ -100,4 +129,14 @@ jobs:
         with:
           name: reconkit-json
           path: scan.json
+          if-no-files-found: ignore
+
+      - name: Upload the HTML and markdown report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reconkit-report
+          path: |
+            reconkit-report-*.html
+            reconkit-report-*.md
           if-no-files-found: ignore
