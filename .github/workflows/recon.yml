@@ -39,7 +39,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install nuclei
-        if: ${{ inputs.nuclei }}
+        if: ${{ inputs.nuclei && !inputs.enum_only }}
         run: |
           set -euo pipefail
           curl -fsSL -o /tmp/nuclei-release.json \
@@ -70,7 +70,7 @@ jobs:
           if [ "$ENUM_ONLY" = "true" ]; then
             args+=(--enum-only)
           fi
-          if [ "$NUCLEI" = "true" ]; then
+          if [ "$NUCLEI" = "true" ] && [ "$ENUM_ONLY" != "true" ]; then
             args+=(--nuclei)
           fi
           echo "running: python3 reconkit.py ${args[*]}"
@@ -78,9 +78,16 @@ jobs:
 
       - name: Add the scan output to the run summary
         if: always()
+        env:
+          DOMAIN: ${{ inputs.domain }}
+          PORTS: ${{ inputs.ports }}
+          ENUM_ONLY: ${{ inputs.enum_only }}
+          NUCLEI: ${{ inputs.nuclei }}
         run: |
           {
             echo "### reconkit scan"
+            echo
+            echo "domain \`${DOMAIN}\` | ports \`${PORTS:-none}\` | enum_only \`${ENUM_ONLY}\` | nuclei \`${NUCLEI}\`"
             echo
             echo '```'
             cat recon.log 2>/dev/null || echo "no output captured"
