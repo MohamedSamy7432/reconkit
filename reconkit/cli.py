@@ -7,9 +7,9 @@ import time
 import urllib.parse
 from dataclasses import asdict
 
-from . import http, util
+from . import http, util, watch
 from .__init__ import DEFAULT_PORTS, VERSION
-from .checks import CHECK_TIMEOUT, discover_urls, run_checks
+from .checks import CHECK_MAX_PAIRS, CHECK_TIMEOUT, CRAWL_MAX_DEPTH, discover_urls, run_checks
 from .dirs import dir_brute, load_wordlist
 from .enum import enumerate_subdomains
 from .exposed import EXPOSED_PATHS, exposed_scan
@@ -19,6 +19,7 @@ from .params import PARAM_MAX_URLS, PARAM_NAMES, param_scan
 from .ports import scan_ports
 from .probe import Host, http_probe, resolve
 from .report import print_summary, rank_results, write_reports
+from .takeover import check_takeover
 from .util import log
 from .wayback import WAYBACK_PROBE, wayback_urls
 
@@ -55,6 +56,20 @@ def parse_args(argv):
                         help="verify common web issues on the live pages: error-based SQLi, reflected "
                              "XSS, local file inclusion, open redirect and login forms (GET only, "
                              "nothing is written or submitted)")
+    parser.add_argument("--depth", type=int, default=1,
+                        help="how many link hops to follow from the starting page(s) when looking "
+                             "for pages to test (default: 1, max 3)")
+    parser.add_argument("--seed-url", action="append", default=[], metavar="URL",
+                        help="start crawling from this page instead of the front page; repeatable or "
+                             "comma-separated, same host only (e.g. a category index page)")
+    parser.add_argument("--takeover", action="store_true",
+                        help="check each subdomain's CNAME against known service fingerprints and "
+                             "report the ones whose page says the resource is unclaimed")
+    parser.add_argument("--watch", action="store_true",
+                        help="compare this run with the saved baseline for the domain and put what "
+                             "is new at the top of the report")
+    parser.add_argument("--baseline",
+                        help="baseline file for --watch (default: baseline/<target>.json)")
     parser.add_argument("--verbose", action="store_true",
                         help="timestamp every step (--quiet still wins)")
     parser.add_argument("--version", action="version",
@@ -82,6 +97,24 @@ def parse_args(argv):
     parser.add_argument("-q", "--quiet", action="store_true", help="only print the summary")
     return parser.parse_args(argv)
 
+def _crawl_seeds(raw, allowed):
+    """Turn --seed-url values into crawl starting points, same host only."""
+    hosts = {urllib.parse.urlsplit(url).netloc for url in allowed}
+    seeds = []
+    for value in raw or []:
+        for piece in str(value).split(","):
+            piece = piece.strip()
+            if not piece:
+                continue
+            if "://" not in piece:
+                piece = "https://" + piece
+            parts = urllib.parse.urlsplit(piece)
+            if parts.netloc not in hosts:
+                continue
+            seeds.append(urllib.parse.urlunsplit(
+                (parts.scheme, parts.netloc, parts.path or "/", parts.query, "")))
+    return list(dict.fromkeys(seeds))
+
 def _run(argv=None):
     args = parse_args(argv)
     started = time.time()
@@ -97,7 +130,8 @@ def _run(argv=None):
         args.dir_brute = args.params = args.exposed = args.checks = args.nuclei = True
     ports = [int(p) for p in args.ports.split(",") if p.strip().isdigit()] if args.ports else []
     total_steps = 4
-    for wanted in (args.dir_brute, args.params, args.exposed, args.checks, args.nuclei):
+    for wanted in (args.dir_brute, args.params, args.exposed, args.checks, args.nuclei,
+                   args.takeover):
         if wanted and not args.enum_only:
             total_steps += 1
     if (args.params or args.checks) and not args.enum_only:
@@ -168,12 +202,18 @@ def _run(argv=None):
     params = None
     seed_urls = [f"{h.scheme or 'https'}://{h.name}/" for h in hosts
                  if h.alive and h.status not in (403, 429, 503)]
-    check_urls = seed_urls
+    depth = max(1, min(int(args.depth or 1), CRAWL_MAX_DEPTH))
+    crawl_seeds = _crawl_seeds(args.seed_url, seed_urls)
+    page_cap = 12 if depth <= 1 else min(80, 12 * depth)
+    check_urls = crawl_seeds or seed_urls
     if seed_urls and (args.params or args.checks):
-        check_urls = discover_urls(seed_urls, min(args.timeout, CHECK_TIMEOUT))
+        check_urls = discover_urls(check_urls, min(args.timeout, CHECK_TIMEOUT),
+                                   max_urls=page_cap, depth=depth)
         step += 1
+        start = len(crawl_seeds or seed_urls)
+        where = "the seed url" if crawl_seeds else "the front page"
         log(f"{step}/{total_steps}",
-            f"links ........ {len(check_urls) - len(seed_urls)} extra page(s) linked from the front page",
+            f"links ........ {len(check_urls) - start} extra page(s) from {where} at depth {depth}",
             args.quiet)
 
     wayback = None
@@ -213,7 +253,8 @@ def _run(argv=None):
         for row in (dirs or []):
             if row["status"] == 200:
                 targets.append(f"https://{row['host']}{row['path']}")
-        targets = list(dict.fromkeys(targets))[:PARAM_MAX_URLS]
+        target_cap = PARAM_MAX_URLS if depth <= 1 else PARAM_MAX_URLS * 2
+        targets = list(dict.fromkeys(targets))[:target_cap]
         params, param_note = param_scan(targets, min(args.timeout, 3.0), args.threads, args.quiet)
         step += 1
         note = f" ({param_note})" if param_note else ""
@@ -232,13 +273,24 @@ def _run(argv=None):
 
     checks = None
     if args.checks:
-        base_urls = list(check_urls)[:12]
+        url_cap = 12 if depth <= 1 else min(40, 12 * depth)
+        pair_cap = CHECK_MAX_PAIRS if depth <= 1 else min(120, CHECK_MAX_PAIRS * depth)
+        base_urls = list(check_urls)[:url_cap]
         checks, check_note, pair_count = run_checks(base_urls, params or [],
-                                                    min(args.timeout, CHECK_TIMEOUT), args.threads)
+                                                    min(args.timeout, CHECK_TIMEOUT), args.threads,
+                                                    max_pairs=pair_cap)
         step += 1
         note = f" ({check_note})" if check_note else ""
         log(f"{step}/{total_steps}",
             f"checks ....... {pair_count} url/param pair(s) -> {len(checks)} finding(s){note}", args.quiet)
+
+    takeover = None
+    if args.takeover:
+        takeover, takeover_note = check_takeover(hosts, min(args.timeout, 5.0))
+        step += 1
+        note = f" ({takeover_note})" if takeover_note else ""
+        log(f"{step}/{total_steps}",
+            f"takeover ..... {len(takeover)} subdomain(s) at an unclaimed service{note}", args.quiet)
 
     nuclei_result = {"ran": False, "installed": False, "version": "", "findings": []}
     if args.nuclei:
@@ -253,25 +305,42 @@ def _run(argv=None):
         step += 1
         log(f"{step}/{total_steps}", f"nuclei ....... {note}", args.quiet)
 
-    ranked = rank_results(exposed, checks, dirs, params) if args.ctf else []
+    ranked = rank_results(exposed, checks, dirs, params, takeover) if args.ctf else []
 
-    print_summary(domain, hosts, ports, time.time() - started, nuclei_result, dirs, params,
-                  exposed, checks, ranked, wayback, js)
     payload = {
         "target": domain,
         "tool": {"name": "reconkit", "version": VERSION},
         "scanned_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "ports_tested": ports,
+        "crawl": {"depth": depth, "seeds": crawl_seeds or seed_urls},
         "hosts": [asdict(h) for h in hosts],
         "dirs": dirs or [],
         "params": params or [],
         "exposed": exposed or [],
         "checks": checks or [],
+        "takeover": takeover,
         "ranked": ranked,
         "wayback": wayback,
         "js": js,
         "nuclei": nuclei_result,
     }
+
+    changes = None
+    if args.watch:
+        baseline_path = args.baseline or watch.default_path(payload["target"])
+        before = watch.load(baseline_path)
+        current = watch.snapshot(payload)
+        changes = watch.compare(before, current)
+        payload["changes"] = changes
+        watch.save(baseline_path, current)
+        if before:
+            log("watch", f"{baseline_path}: {changes.get('total', 0)} change(s) since "
+                         f"{changes.get('since') or 'the last run'}", args.quiet)
+        else:
+            log("watch", f"{baseline_path}: first run saved as the baseline", args.quiet)
+
+    print_summary(domain, hosts, ports, time.time() - started, nuclei_result, dirs, params,
+                  exposed, checks, ranked, wayback, js, takeover, changes)
     if not args.no_report:
         payload["report"] = write_reports(payload)
         log("out", f"report written to {payload['report']['html']}", args.quiet)

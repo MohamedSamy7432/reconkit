@@ -28,36 +28,53 @@ FLAG_PATHS = ["/flag", "/flag.txt", "../../../../flag", "../../../../flag.txt",
               "php://filter/convert.base64-encode/resource=/flag.php", "../../../../flag.php"]
 
 CHECK_MAX_PAIRS = 40
+CRAWL_MAX_DEPTH = 3            # hard ceiling for --depth
+CRAWL_MAX_PAGES = 120          # pages read while crawling, whatever --depth says
 
 CHECK_MAX_WORKERS = 5
 
 CHECK_TIMEOUT = 3.0
 
-def discover_urls(base_urls, timeout, max_urls=12):
-    """Collect same-host pages linked from the base pages (one level, capped).
+def discover_urls(base_urls, timeout, max_urls=12, depth=1, max_pages=CRAWL_MAX_PAGES):
+    """Follow same-host links from the base pages, up to `depth` hops.
 
-    The checks and the parameter scan are only as good as the endpoints they
-    know about, so pick up the links a browser would follow before scanning.
+    depth=1 is the original behaviour: the base pages plus the pages they link
+    to. depth=2 also reads those pages and picks up what they link to, and so on
+    up to CRAWL_MAX_DEPTH. Same host only, query strings kept, duplicates
+    dropped, and the crawl stops reading pages as soon as one answers
+    403/429/503 (throttled or blocked).
     """
     hosts = {urllib.parse.urlsplit(u).netloc for u in base_urls}
-    found = list(base_urls)
-    for url in base_urls:
-        row = _get(url, timeout)
-        if row["error"] or not row["body"] or row["status"] in (403, 429, 503):
-            continue
-        for href in re.findall(r"""href\s*=\s*["']([^"']+)["']""", row["body"], re.I):
-            href = href.strip()
-            if not href or href.startswith(("#", "mailto:", "tel:", "javascript:")):
+    found = list(dict.fromkeys(base_urls))
+    frontier = list(found)
+    pages_read = 0
+    hops = max(1, min(int(depth or 1), CRAWL_MAX_DEPTH))
+    for _level in range(hops):
+        if not frontier or len(found) >= max_urls or pages_read >= max_pages:
+            break
+        next_frontier = []
+        for url in frontier:
+            if len(found) >= max_urls or pages_read >= max_pages:
+                break
+            row = _get(url, timeout)
+            pages_read += 1
+            if row["error"] or not row["body"] or row["status"] in (403, 429, 503):
                 continue
-            full = urllib.parse.urljoin(url, href)
-            parts = urllib.parse.urlsplit(full)
-            if parts.scheme not in ("http", "https") or parts.netloc not in hosts:
-                continue
-            clean = urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, parts.query, ""))
-            if clean not in found:
-                found.append(clean)
-            if len(found) >= max_urls:
-                return found
+            for href in re.findall(r"""href\s*=\s*["']([^"']+)["']""", row["body"], re.I):
+                href = href.strip()
+                if not href or href.startswith(("#", "mailto:", "tel:", "javascript:")):
+                    continue
+                full = urllib.parse.urljoin(url, href)
+                parts = urllib.parse.urlsplit(full)
+                if parts.scheme not in ("http", "https") or parts.netloc not in hosts:
+                    continue
+                clean = urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, parts.query, ""))
+                if clean not in found:
+                    found.append(clean)
+                    next_frontier.append(clean)
+                if len(found) >= max_urls:
+                    break
+        frontier = next_frontier
     return found
 
 def _password_form(body):
@@ -161,7 +178,7 @@ def check_target(url, param, timeout):
                       "detail": "login form found - no credentials were tried"})
     return found, ""
 
-def run_checks(urls, params, timeout, threads, quiet=False):
+def run_checks(urls, params, timeout, threads, quiet=False, max_pairs=CHECK_MAX_PAIRS):
     """Pick the (url, param) pairs worth checking, then verify each one."""
     pairs = []
     for row in params or []:
@@ -169,7 +186,7 @@ def run_checks(urls, params, timeout, threads, quiet=False):
     for name in CHECK_PARAMS:
         for url in urls:
             pairs.append((url, name))
-    pairs = list(dict.fromkeys(pairs))[:CHECK_MAX_PAIRS]
+    pairs = list(dict.fromkeys(pairs))[:max_pairs]
     findings, notes, blocked = [], [], 0
     for url, param in pairs:
         rows, note = check_target(url, param, timeout)

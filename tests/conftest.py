@@ -18,6 +18,9 @@ PAGES = {
                'fetch("/api/v1/users"); fetch("/api/v1/orders?limit=10");',
     "/.env": "DB_PASSWORD=hunter2\nAPP_KEY=abcd1234\n",
     "/.git/HEAD": "ref: refs/heads/main\n",
+    "/a": '<html><body><a href="/b">b</a><a href="http://other.example/x">out</a></body></html>',
+    "/b": '<html><body><a href="/c">c</a></body></html>',
+    "/c": "<html><body>leaf</body></html>",
 }
 
 

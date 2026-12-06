@@ -8,9 +8,13 @@ from .util import human_size
 
 CHECK_ORDER = {"flag": 0, "lfi": 1, "sqli": 2, "xss": 3, "open-redirect": 4, "login-form": 5}
 
-def rank_results(exposed, checks, params, dirs):
+def rank_results(exposed, checks, params, dirs, takeover=None):
     """Order what was found by how likely it is to be the thing worth reading first."""
     ranked = []
+    for row in takeover or []:
+        ranked.append({"kind": "takeover", "weight": -1,
+                       "label": f"{row['host']} -> {row['cname']}",
+                       "detail": f"{row['service']}: {row['signature']}"})
     for row in exposed or []:
         ranked.append({"kind": "exposed-file", "weight": 0,
                        "label": f"{row['host']}{row['path']} ({row['check']}, {human_size(row['size'])})",
@@ -28,6 +32,21 @@ def rank_results(exposed, checks, params, dirs):
                        "detail": f"HTTP {row['status']}, {human_size(row['size'])}"})
     ranked.sort(key=lambda r: r["weight"])
     return ranked
+
+def _changes_lines(changes):
+    """The CHANGES section: only what is new since the baseline."""
+    if not changes:
+        return []
+    since = changes.get("since") or "the previous run"
+    if not changes.get("total"):
+        return [f"no change since {since}"]
+    lines = []
+    for key, label in (("new_hosts", "new host"), ("new_ports", "new open port"),
+                       ("new_paths", "new path"), ("new_findings", "new finding"),
+                       ("gone_hosts", "host no longer alive")):
+        for item in changes.get(key) or []:
+            lines.append(f"{label}: {item}")
+    return lines
 
 def _h(value):
     import html as _html
@@ -57,6 +76,24 @@ def write_reports(payload, out_dir="."):
     ranked = payload.get("ranked") or []
     nuclei = payload.get("nuclei") or {}
     findings = nuclei.get("findings") or []
+    takeover = payload.get("takeover")
+    changes = payload.get("changes") or {}
+
+    takeover_rows = "".join(
+        f"<tr><td>{_h(r['host'])}</td><td>{_h(r['cname'])}</td><td>{_h(r['service'])}</td>"
+        f"<td>{_h(r['signature'])}</td></tr>" for r in (takeover or [])) \
+        or "<tr><td colspan=4>none</td></tr>"
+    takeover_block = ""
+    if takeover is not None:
+        takeover_block = ("<h2>Subdomain takeover</h2><table><tr><th>Subdomain</th><th>CNAME</th>"
+                          "<th>Service</th><th>Signature</th></tr>" + takeover_rows + "</table>")
+
+    changes_block = ""
+    if changes:
+        changes_block = ("<h2>Changes since the last run</h2>"
+                         f"<p class=note>Baseline from {_h(changes.get('since') or 'the previous run')}.</p><ul>"
+                         + "".join(f"<li>{_h(line)}</li>" for line in _changes_lines(changes))
+                         + "</ul>")
 
     host_rows = "".join(
         f"<tr><td>{_h(h['name'])}</td><td>{h['status'] or '-'}</td><td>{_h(h['scheme'] or '-')}</td>"
@@ -118,6 +155,7 @@ def write_reports(payload, out_dir="."):
 </style></head><body>
 <h1>reconkit report</h1>
 <p class="sub">{_h(payload['target'])} &middot; {_h(payload['scanned_at'])} &middot; reconkit {_h(payload['tool']['version'])}</p>
+{changes_block}
 {("<h2>Start here</h2><ol>" + "".join(f"<li><b>[{_h(r['kind'])}]</b> {_h(r['label'])}<br><span class=note>{_h(r['detail'])}</span></li>" for r in ranked[:8]) + "</ol>") if ranked else ""}
 <h2>Summary</h2>
 <table>
@@ -141,6 +179,7 @@ def write_reports(payload, out_dir="."):
 <table><tr><th>Type</th><th>URL</th><th>Parameter</th><th>Payload</th><th>Evidence</th></tr>{check_rows}</table>
 {wayback_block}
 {js_block}
+{takeover_block}
 <h2>Exposed files</h2>
 <table><tr><th>Path</th><th>Status</th><th>Size</th><th>Content check</th></tr>{exposed_rows}</table>
 <h2>Nuclei findings</h2>
@@ -159,7 +198,12 @@ listed here; nothing is inferred. Use it only on systems you own or are authoris
           f"- Hosts alive: {sum(1 for h in hosts if h['status'])}/{len(hosts)}",
           f"- Open ports: {sum(len(h['ports']) for h in hosts)}",
           f"- Directories: {len(dirs)} | Parameters: {len(params)} | Exposed files: {len(exposed)} | Findings: {len(checks)}",
-          f"- Nuclei: {nuclei_line}", "", "## Hosts", "",
+          f"- Nuclei: {nuclei_line}", ""]
+    if changes:
+        md += ["## Changes since the last run", ""]
+        md += [f"- {line}" for line in _changes_lines(changes)]
+        md += [""]
+    md += ["## Hosts", "",
           "| Host | Status | Scheme | Server | Tech | Title |", "| --- | --- | --- | --- | --- | --- |"]
     for h in hosts:
         md.append(f"| {h['name']} | {h['status'] or '-'} | {h['scheme'] or '-'} | {h['server'] or '-'} | "
@@ -173,6 +217,11 @@ listed here; nothing is inferred. Use it only on systems you own or are authoris
         md += [f"{i}. **[{r['kind']}]** {r['label']} - {r['detail']}" for i, r in enumerate(ranked[:8], 1)]
     md += ["", "## Verified findings", "", "| Type | URL | Parameter | Payload | Evidence |", "| --- | --- | --- | --- | --- |"]
     md += [f"| {c['type']} | {c['url']} | {c['param'] or '-'} | {c['payload'] or '-'} | {c['evidence']} |" for c in checks] or ["| none | | | | |"]
+    if takeover is not None:
+        md += ["", "## Subdomain takeover", "", "| Subdomain | CNAME | Service | Signature |",
+               "| --- | --- | --- | --- |"]
+        md += [f"| {r['host']} | {r['cname']} | {r['service']} | {r['signature']} |" for r in takeover] \
+            or ["| none | | | |"]
     md += ["", "## Exposed files", "", "| Path | Status | Size | Check |", "| --- | --- | --- | --- |"]
     md += [f"| {e['host'] + e['path']} | {e['status']} | {human_size(e['size'])} | {e['check']} |" for e in exposed] or ["| none | | | |"]
     wb = payload.get("wayback")
@@ -197,11 +246,18 @@ listed here; nothing is inferred. Use it only on systems you own or are authoris
     return {"html": html_path, "markdown": md_path}
 
 def print_summary(domain, hosts, ports, elapsed, nuclei=None, dirs=None, params=None,
-                  exposed=None, checks=None, ranked=None, wayback=None, js=None):
+                  exposed=None, checks=None, ranked=None, wayback=None, js=None,
+                  takeover=None, changes=None):
     width = max([len(h.name) for h in hosts] + [12])
     tech_width = 28
     print()
     print(f"reconkit - {domain} - {len(hosts)} host(s) - {elapsed:.1f}s")
+    if changes:
+        print()
+        print("CHANGES SINCE THE LAST RUN")
+        print("-" * (width + 20))
+        for line in _changes_lines(changes):
+            print(line)
     print()
     print(f"{'HOST':<{width}}  {'STATUS':>6}  {'SCHEME':<6}  {'SERVER':<12}  "
           f"{'TECH':<{tech_width}}  TITLE")
@@ -224,6 +280,16 @@ def print_summary(domain, hosts, ports, elapsed, nuclei=None, dirs=None, params=
                 print(f"{host.name:<{width}}  {', '.join(str(p) for p in host.ports)}")
             elif host.ip:
                 print(f"{host.name:<{width}}  none of {','.join(str(p) for p in ports)}")
+    if takeover is not None:
+        print()
+        print("SUBDOMAIN TAKEOVER")
+        print("-" * (width + 44))
+        if takeover:
+            for row in takeover:
+                print(f"{row['host']:<{width}}  {row['cname']}  "
+                      f"({row['service']}: {row['signature']})")
+        else:
+            print("none - no subdomain pointed at a service that answers as unclaimed")
     alive = sum(1 for h in hosts if h.alive)
     line = f"summary: {alive}/{len(hosts)} alive, {sum(len(h.ports) for h in hosts)} open port(s)"
     if dirs is not None:

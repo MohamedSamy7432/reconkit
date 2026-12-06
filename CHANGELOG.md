@@ -3,6 +3,24 @@
 All notable changes to reconkit. The tool follows a simple version scheme: a minor
 number for each feature set, a patch number for fixes.
 
+## 1.7 - 2026-12-07
+
+- `--depth N` (default `1`, max `3`): how many link hops to follow from the starting
+  page(s) when looking for pages to test. Deeper pages now feed the parameter and check
+  phases, which is what makes a category index page worth crawling from.
+- `--seed-url URL` (repeatable or comma-separated): start the crawl from a page other
+  than the front page, same host only.
+- `--takeover`: CNAME fingerprints for GitHub Pages, Heroku, Amazon S3, Azure, Shopify,
+  Netlify, Vercel, Fastly, WordPress, Tumblr, Pantheon, Zendesk, Unbounce, Surge,
+  Bitbucket and Read the Docs, plus the body signature each serves for an unclaimed
+  resource. A takeover is only reported when both line up.
+- `--watch` and `--baseline`: a small JSON baseline per domain, a CHANGES section at the
+  top of the next run (new host, new port, new path, new finding) and the full report
+  kept as before.
+- The scan workflow gains `depth`, `seed_url`, `takeover` and `watch` inputs, restores
+  and saves the baseline with the Actions cache, and installs a pinned nuclei
+  (`v3.11.1`) so the nuclei phase actually runs and says so in the run summary.
+
 ## 1.6 - 2026-12-06
 
 - The tool is a package now (`reconkit/` with `cli`, `enum`, `probe`, `ports`, `tech`,

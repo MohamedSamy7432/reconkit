@@ -55,6 +55,23 @@ python reconkit.py -f hosts.txt --checks --params --cookie 'session=...' -o scan
 Every run writes a self-contained HTML report and a markdown copy next to you, unless you
 pass `--no-report`.
 
+## Crawling deeper, takeovers and watching for changes
+
+Three options from 1.7 that are worth a minute:
+
+- `--depth N` follows `N` link hops from the starting page before the parameter and
+  check phases run, so pages that are two clicks in get tested too. `1` is the old
+  behaviour, `3` is the ceiling.
+- `--seed-url URL` starts the crawl from a page other than the front page, for sites
+  whose interesting pages hang off a section index. Same host only.
+- `--takeover` resolves each subdomain's CNAME, matches it against a list of service
+  fingerprints (GitHub Pages, Heroku, S3, Azure, Shopify, Netlify, Vercel, Fastly and
+  more) and only reports a takeover when the page itself answers as an unclaimed
+  resource. A CNAME on its own is never reported.
+- `--watch` saves a small baseline per domain (`baseline/<target>.json`) and puts a
+  CHANGES section at the top of the next run: new subdomain, newly open port, new path,
+  new finding. The full report is still written.
+
 ## Options
 
 | Option | Default | Meaning |
@@ -75,6 +92,11 @@ pass `--no-report`.
 | `--ctf` | off | CTF mode: the useful phases, ranked |
 | `--wayback` | off | historical URLs from the Wayback CDX API |
 | `--js` | off | endpoints and likely secrets in the site's JavaScript |
+| `--depth` | `1` | link hops to follow from the starting page(s), max 3 |
+| `--seed-url` | - | crawl from this page instead of the front page, same host only |
+| `--takeover` | off | flag subdomains whose CNAME and page both point at an unclaimed service |
+| `--watch` | off | compare with the saved baseline and report only what is new |
+| `--baseline` | `baseline/<target>.json` | baseline file used by `--watch` |
 | `-H, --header` | - | extra request header, repeatable |
 | `--cookie` | - | cookie header sent with every request |
 | `--delay` | `0` | seconds to wait before each request |
