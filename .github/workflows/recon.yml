@@ -28,6 +28,10 @@ on:
         description: "Also check well-known sensitive files (.git/HEAD, .env, backups)"
         type: boolean
         default: false
+      checks:
+        description: "Also verify common web issues (SQLi, XSS, LFI, open redirect, login forms) - read-only"
+        type: boolean
+        default: false
       nuclei:
         description: "Also run nuclei against the live hosts (installs nuclei and its templates first)"
         type: boolean
@@ -73,6 +77,7 @@ jobs:
           DIR_BRUTE: ${{ inputs.dir_brute }}
           PARAMS: ${{ inputs.params }}
           EXPOSED: ${{ inputs.exposed }}
+          CHECKS: ${{ inputs.checks }}
           NUCLEI: ${{ inputs.nuclei }}
         run: |
           set -euo pipefail
@@ -94,6 +99,9 @@ jobs:
           if [ "$EXPOSED" = "true" ] && [ "$ENUM_ONLY" != "true" ]; then
             args+=(--exposed)
           fi
+          if [ "$CHECKS" = "true" ] && [ "$ENUM_ONLY" != "true" ]; then
+            args+=(--checks)
+          fi
           if [ "$NUCLEI" = "true" ] && [ "$ENUM_ONLY" != "true" ]; then
             args+=(--nuclei)
           fi
@@ -109,12 +117,13 @@ jobs:
           DIR_BRUTE: ${{ inputs.dir_brute }}
           PARAMS: ${{ inputs.params }}
           EXPOSED: ${{ inputs.exposed }}
+          CHECKS: ${{ inputs.checks }}
           NUCLEI: ${{ inputs.nuclei }}
         run: |
           {
             echo "### reconkit scan"
             echo
-            echo "domain \`${DOMAIN}\` | ports \`${PORTS:-none}\` | enum_only \`${ENUM_ONLY}\` | dir_brute \`${DIR_BRUTE}\` | params \`${PARAMS}\` | exposed \`${EXPOSED}\` | nuclei \`${NUCLEI}\`"
+            echo "domain \`${DOMAIN}\` | ports \`${PORTS:-none}\` | enum_only \`${ENUM_ONLY}\` | dir_brute \`${DIR_BRUTE}\` | params \`${PARAMS}\` | exposed \`${EXPOSED}\` | checks \`${CHECKS}\` | nuclei \`${NUCLEI}\`"
             echo
             echo "report: \`$(ls reconkit-report-*.html 2>/dev/null | head -1 || echo none)\`"
             echo
