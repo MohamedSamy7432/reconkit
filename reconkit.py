@@ -540,7 +540,7 @@ def main(argv=None):
     args = parse_args(argv)
     started = time.time()
     ports = [int(p) for p in args.ports.split(",") if p.strip().isdigit()] if args.ports else []
-    total_steps = 5 if args.nuclei else 4
+    total_steps = 5 if (args.nuclei and not args.enum_only) else 4
 
     if args.hosts_file:
         with open(args.hosts_file, encoding="utf-8") as handle:
@@ -560,6 +560,10 @@ def main(argv=None):
     if args.enum_only:
         for name in names:
             print(name)
+        if not args.quiet:
+            print()
+            print("[*] enum-only: stopping after enumeration - no probe, no port scan, "
+                  "no technology fingerprint, no nuclei" + ("" if args.nuclei else ""))
         return 0
 
     log(f"2/{total_steps}", f"resolving {len(names)} host(s)", args.quiet)
