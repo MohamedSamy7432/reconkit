@@ -51,6 +51,7 @@ reconkit.py -d example.com [options]
   --dir-wordlist        file of paths to use instead of the bundled list
   --params              probe common parameter names on live pages
   --exposed             check well-known sensitive files (.git/HEAD, .env, backups)
+  --checks              verify common web issues (read-only, GET only)
   --no-report           skip the HTML and markdown report (written by default)
   --nuclei              also run nuclei against the live hosts (default templates)
   --nuclei-timeout      overall limit for the nuclei run in seconds (default: 300)
@@ -75,6 +76,7 @@ The workflow is [`.github/workflows/recon.yml`](.github/workflows/recon.yml). It
 | `dir_brute` | no | `false` | Also brute-force common paths (bundled list) |
 | `params` | no | `false` | Also probe common parameter names |
 | `exposed` | no | `false` | Also check well-known sensitive files |
+| `checks` | no | `false` | Also verify common web issues (read-only) |
 | `nuclei` | no | `false` | Also run nuclei (the runner installs it and its templates first) |
 
 A real run from a GitHub runner (6 December 2026):
@@ -239,6 +241,27 @@ All three respect the same limits: at most 10 worker threads, a 3 second timeout
 request, an early stop on HTTP 429, and an early stop when the same 403/429/503 block page
 keeps coming back. When most answers from a host are a block page, that host's results are
 dropped and the run says so instead of reporting the block page as a directory.
+
+## Verification checks
+
+`--checks` looks for a handful of common web issues on the live pages, read-only. Every
+request is a GET; nothing is written, uploaded, executed or submitted, and no credentials
+are ever tried. It runs against up to 40 (url, parameter) pairs, taking the parameters the
+`--params` phase found first and then the usual suspects (`id`, `page`, `file`, `path`,
+`url`, `redirect`, ...).
+
+| Check | How it decides | What a finding shows |
+| --- | --- | --- |
+| SQL injection | adds `reconkit'`, `reconkit'-- -`, `reconkit"` and looks for a database error string (MySQL, PostgreSQL, MSSQL, SQLite, Oracle, ODBC) that is not in the baseline | the parameter, the payload, the error text |
+| Reflected XSS | sends `"><rkx########>` and checks the angle-bracketed marker comes back in the body | the parameter, the payload, the reflected snippet |
+| Local file inclusion | on file-like parameters (`file`, `path`, `page`, `doc`, `template`, `include`, `view`, ...) tries `../../../../etc/passwd`, `....//` and `/etc/passwd`, and confirms on `root:x:0:0` | the parameter, the payload, the passwd line |
+| Flags | after a confirmed inclusion, also tries `/flag`, `/flag.txt`, `../../../../flag`, `../../../../flag.txt`, `flag.php` (source via `php://filter`) and prints whatever comes back verbatim | the flag string as read |
+| Open redirect | sends `https://example.com/reconkit-redirect` on redirect-like parameters and reads the `Location` header without following it | the status and the Location it returned |
+| Login form | detects a password input on the page | the form tag. No username or password is ever submitted |
+
+The same limits as the other phases apply: 3 second timeout, capped workers, stop on
+HTTP 429/503, and stop when a host answers 403 to the first few checks. A page that answers
+403/429 is skipped rather than probed.
 
 ## Report files
 
