@@ -1,0 +1,19 @@
+[1/4] crt.sh ....... 0 names
+[1/4] wildcard DNS . yes (*.appsec-lab.vercel.app -> 216.198.79.3), brute skipped
+[1/4] total ........ 1 host(s) (base domain included)
+[2/4] resolving 1 host(s)
+[3/4] probing http and https
+[4/4] scanning 2 port(s): 80,443
+
+reconkit - appsec-lab.vercel.app - 1 host(s) - 19.6s
+
+HOST                   STATUS  SCHEME  SERVER        TITLE
+-----------------------------------------------------------------------------------
+appsec-lab.vercel.app     200  https   Vercel        Home - AppSec Lab
+
+HOST                   OPEN TCP PORTS
+-----------------------------------------
+appsec-lab.vercel.app  80, 443
+
+summary: 1/1 alive, 2 open port(s)
+[out] json written to scan.json
