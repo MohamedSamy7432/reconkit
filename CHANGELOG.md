@@ -1,0 +1,54 @@
+# Changelog
+
+All notable changes to reconkit. The tool follows a simple version scheme: a minor
+number for each feature set, a patch number for fixes.
+
+## 1.6 - 2026-12-06
+
+- The tool is a package now (`reconkit/` with `cli`, `enum`, `probe`, `ports`, `tech`,
+  `dirs`, `params`, `exposed`, `checks`, `wayback`, `js`, `report`, `http`, `util`,
+  `nuclei`). `python reconkit.py` still works exactly as before.
+- `pyproject.toml`: `pip install .` gives a `reconkit` console command. Runtime is the
+  standard library only; `pytest` and `ruff` live in the `dev` extra.
+- `--version`, `--verbose`, and clean exit codes.
+- Unit tests (pytest) for the pure logic, with a local fixture server, and a CI workflow
+  that runs `ruff` and `pytest` on push and pull requests.
+- Repo documents: `CONTRIBUTING.md`, `SECURITY.md`, this changelog, MIT `LICENSE`.
+- README rewritten with an options table, a real example run and an authorisation notice.
+
+## 1.5 - 2026-12-06
+
+- `--wayback`: historical URLs from the Wayback CDX API, deduped and fed into the
+  parameter and check phases.
+- `--js`: reads the site's own JavaScript for endpoints and likely secrets, with the
+  value masked everywhere it is printed.
+- `-H/--header` and `--cookie`: applied to every request in every phase.
+- Link discovery before the parameter and check phases.
+- Fix: the login-form finding quotes the form that holds the password field.
+
+## 1.4 - 2026-12-06
+
+- `--ctf`: one flag for a single target, with a ranked "start here" list at the top of
+  the summary and the report.
+- `--delay`: a wait before each request, for hosts behind a WAF.
+
+## 1.3 - 2026-12-06
+
+- `--checks`: read-only verification of SQL injection, reflected XSS, local file
+  inclusion (plus flag files), open redirect and login forms.
+
+## 1.2 - 2026-12-06
+
+- `--dir-brute` with a bundled wordlist and `--dir-wordlist` to override it.
+- `--params`: parameter names that change a response.
+- `--exposed`: well-known sensitive files, confirmed by content.
+
+## 1.1 - 2026-12-06
+
+- Technology detection per host.
+- Optional nuclei run behind `--nuclei`, which degrades cleanly when nuclei is missing.
+
+## 1.0 - 2026-12-06
+
+- First version: subdomain enumeration, alive probe, TCP port scan, titles, JSON output
+  and a self-contained HTML report.

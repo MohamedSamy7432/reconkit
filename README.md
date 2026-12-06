@@ -1,173 +1,147 @@
 # reconkit
 
-A small command-line recon tool for the first pass of a web assessment: it takes one
-domain, finds its subdomains, works out which hosts are alive, and reports what each one
-serves and which TCP ports answer, in one summary.
+[![ci](https://github.com/MohamedSamy7432/reconkit/actions/workflows/ci.yml/badge.svg)](https://github.com/MohamedSamy7432/reconkit/actions/workflows/ci.yml)
+[![scan](https://github.com/MohamedSamy7432/reconkit/actions/workflows/recon.yml/badge.svg)](https://github.com/MohamedSamy7432/reconkit/actions/workflows/recon.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![python](https://img.shields.io/badge/python-3.9%2B-blue)
 
-Written for authorised testing only. Run it against domains you own or have written
-permission to test.
+A small, honest recon CLI for **authorised** testing: subdomains, alive hosts, open ports,
+technology, common paths, parameters that change a response, exposed files, a set of
+read-only verification checks, historical URLs from the Wayback Machine, and a look at the
+site's own JavaScript. One command, standard library only, and a report you can hand over.
+
+It is built for CTFs, bug bounty recon and lab work. It does not exploit anything, does
+not try credentials, and stops when a host asks it to.
 
 ## What it does
 
-1. **Subdomain enumeration** from certificate transparency logs (crt.sh), with an optional
-   DNS wordlist pass and optional [subfinder](https://github.com/projectdiscovery/subfinder)
-   when the binary is installed. Wildcard DNS is detected first, so a wildcard does not
-   fill the results with made-up hostnames.
-2. **Resolution** of every name, in parallel.
-3. **HTTP probe** over HTTPS, falling back to HTTP, recording status code, `Server` header
-   and page title.
-4. **Technology fingerprint** per live host, read from what the server already sends back:
-   the `Server` header, `X-Powered-By`, CDN and hosting headers, session cookie names and
-   page markers.
-5. **TCP port scan** of the ports you name, defaulting to 80 and 443.
-6. **Optional nuclei run** over the live hosts, with its findings folded into the same
-   output and JSON.
-
-Everything is Python standard library: no dependencies, no API keys, nothing to install
-beyond Python 3.9+.
+| Phase | Flag | What you get |
+| --- | --- | --- |
+| Enumeration | always on | subdomains from crt.sh, HackerTarget, subfinder and an optional brute-force pass |
+| Probe | always on | alive hosts, status, server, title, redirect chain |
+| Ports | `-p` | which of the ports you listed are open |
+| Technology | always on | server, framework and language hints from headers, cookies and body |
+| Directories | `--dir-brute` | paths from a bundled list of ~1,600, status and size |
+| Parameters | `--params` | names that change the response, with the before and after |
+| Exposed files | `--exposed` | `.git/HEAD`, `.env`, backups, confirmed by content |
+| Checks | `--checks` | SQLi, reflected XSS, LFI (plus flag files), open redirect, login forms - GET only |
+| Wayback | `--wayback` | historical URLs and the parameters seen in them |
+| JavaScript | `--js` | endpoints and secret-shaped strings in the site's own scripts, masked |
+| Nuclei | `--nuclei` | nuclei findings if nuclei is installed, skipped cleanly if not |
+| CTF mode | `--ctf` | all of the above that makes sense on one target, ranked |
 
 ## Install
 
+Two ways, both fine:
+
 ```bash
-git clone https://github.com/MohamedSamy7432/reconkit.git
-cd reconkit
-python3 reconkit.py --help
+# as a package: gives you a `reconkit` command
+pip install .
+
+# or straight from the file, no install
+python reconkit.py --help
 ```
 
-## Usage
+Python 3.9 or newer. Runtime uses the standard library only.
 
-```
-reconkit.py -d example.com [options]
+## Quick start
 
-  -d, --domain          domain to start from, e.g. example.com
-  -f, --hosts-file      file with one host per line; skips enumeration
-  --sources             comma list: crt, brute, subfinder, hackertarget (default: crt,brute)
-  -p, --ports           comma list of TCP ports to test (default: 80,443); "" to skip
-  -t, --threads         worker threads (default: 20)
-  --timeout             per-request timeout in seconds (default: 5)
-  --limit               max hosts to probe (default: 200)
-  --enum-only           list subdomains and stop, no probing or scanning
-  --dir-brute           request common paths on each live host (bundled list)
-  --dir-wordlist        file of paths to use instead of the bundled list
-  --params              probe common parameter names on live pages
-  --exposed             check well-known sensitive files (.git/HEAD, .env, backups)
-  --checks              verify common web issues (read-only, GET only)
-  --ctf                 CTF mode: everything above that helps on a single target, ranked
-  --delay               seconds to wait before each request (default: 0)
-  --wayback             pull historical URLs from the Wayback CDX API and probe them
-  --js                  read the site's own JavaScript for endpoints and likely secrets
-  -H, --header          extra request header, repeatable, e.g. -H 'Authorization: Bearer ...'
-  --cookie              cookie header to send with every request
-  --no-report           skip the HTML and markdown report (written by default)
-  --nuclei              also run nuclei against the live hosts (default templates)
-  --nuclei-timeout      overall limit for the nuclei run in seconds (default: 300)
-  -o, --json-out        write the full result to this JSON file
-  -q, --quiet           only print the summary
+```bash
+python reconkit.py -d example.com
+python reconkit.py -d challenge.example --ctf --delay 0.3
+python reconkit.py -f hosts.txt --checks --params --cookie 'session=...' -o scan.json
 ```
+
+Every run writes a self-contained HTML report and a markdown copy next to you, unless you
+pass `--no-report`.
+
+## Options
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `-d, --domain` | - | domain to start from |
+| `-f, --hosts-file` | - | file with one host per line; skips enumeration |
+| `--sources` | `crt,brute` | comma list: `crt`, `brute`, `subfinder`, `hackertarget` |
+| `-p, --ports` | `80,443` | TCP ports to test; `""` to skip the port scan |
+| `-t, --threads` | `20` | worker threads |
+| `--timeout` | `5` | per-request timeout in seconds |
+| `--limit` | `200` | max hosts to probe |
+| `--enum-only` | off | list subdomains and stop |
+| `--dir-brute` | off | request common paths (bundled list) |
+| `--dir-wordlist` | - | your own path list |
+| `--params` | off | probe common parameter names |
+| `--exposed` | off | check well-known sensitive files |
+| `--checks` | off | read-only verification checks |
+| `--ctf` | off | CTF mode: the useful phases, ranked |
+| `--wayback` | off | historical URLs from the Wayback CDX API |
+| `--js` | off | endpoints and likely secrets in the site's JavaScript |
+| `-H, --header` | - | extra request header, repeatable |
+| `--cookie` | - | cookie header sent with every request |
+| `--delay` | `0` | seconds to wait before each request |
+| `--nuclei` | off | run nuclei with its default templates |
+| `--nuclei-timeout` | `300` | overall limit for the nuclei run |
+| `-o, --json-out` | - | write the full result to this JSON file |
+| `-q, --quiet` | off | only print the summary |
+| `--verbose` | off | timestamp every step |
+| `--version` | - | print the version and exit |
+| `--no-report` | off | skip the HTML and markdown report |
 
 ## Run it in the cloud (GitHub Actions)
 
-No local machine needed. Open the repository's **Actions** tab, pick **recon scan** in the
-left column, press **Run workflow**, type a domain and start it. The scan runs on a
-GitHub-hosted runner and prints to the run log; the same output is copied to the run
-summary, and the JSON result is attached to the run as the `reconkit-json` artefact.
+The repo ships a manual workflow, so the scan can run from a GitHub runner with no local
+setup: **Actions** -> **recon scan** -> **Run workflow**, type a domain, tick the phases you
+want, Run. The summary and the two report files are attached to the run.
 
-The workflow is [`.github/workflows/recon.yml`](.github/workflows/recon.yml). Its inputs:
+![a green recon scan run](docs/run.png)
 
-| Input | Required | Default | Meaning |
-| --- | --- | --- | --- |
-| `domain` | yes | `appsec-lab.vercel.app` | Domain to scan |
-| `ports` | no | `80,443` | Ports to test; leave empty to skip the port scan |
-| `enum_only` | no | `false` | Only enumerate subdomains, skip probing |
-| `dir_brute` | no | `false` | Also brute-force common paths (bundled list) |
-| `params` | no | `false` | Also probe common parameter names |
-| `exposed` | no | `false` | Also check well-known sensitive files |
-| `checks` | no | `false` | Also verify common web issues (read-only) |
-| `nuclei` | no | `false` | Also run nuclei (the runner installs it and its templates first) |
-| `ctf` | no | `false` | CTF mode: dir brute, params, exposed files and the checks in one go, ranked |
-| `wayback` | no | `false` | Also pull historical URLs from the Wayback CDX API and probe them |
-| `js` | no | `false` | Also read the site's own JavaScript for endpoints and likely secrets |
-| `header` | no | empty | Extra request header, e.g. `Authorization: Bearer ...` (never printed) |
-| `cookie` | no | empty | Cookie header sent with every request (never printed) |
-| `delay` | no | `0` | Seconds to wait before each request; `0.5` or `1` keeps the scan gentle |
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `domain` | `appsec-lab.vercel.app` | domain to scan |
+| `ports` | `80,443` | ports to test; empty skips the port scan |
+| `enum_only` | `false` | only enumerate |
+| `dir_brute` | `false` | common paths |
+| `params` | `false` | parameter names |
+| `exposed` | `false` | sensitive files |
+| `checks` | `false` | read-only checks |
+| `ctf` | `false` | CTF mode |
+| `wayback` | `false` | Wayback URLs |
+| `js` | `false` | JavaScript analysis |
+| `header` / `cookie` | empty | sent with every request, never printed |
+| `delay` | `0` | wait before each request |
+| `nuclei` | `false` | run nuclei |
 
-A real run from a GitHub runner (6 December 2026):
+## A real run
+
+From a GitHub runner, `demo.testfire.net` (a public site published to demonstrate
+vulnerability detection), GET only, one request per second, no path brute:
 
 ```
-[1/4] crt.sh ....... unavailable
-[1/4] wildcard DNS . yes (*.appsec-lab.vercel.app -> 216.198.79.67), brute skipped
-[1/4] total ........ 1 host(s) (base domain included)
-[2/4] resolving 1 host(s)
-[3/4] probing http and https
-[4/4] scanning 2 port(s): 80,443
+[1/10] crt.sh ....... 1 names
+[2/10] resolving 1 host(s)
+[3/10] probing http and https
+[4/10] scanning 2 port(s): 80,443
+[5/10] links ........ 11 extra page(s) linked from the front page
+[6/10] wayback ...... 296 historical url(s), 25 kept, 13 added to the probe list
+[7/10] javascript ... 0 file(s) -> 0 endpoint(s), 0 secret-shaped string(s)
+[8/10] params ....... 5 url(s) x 63 names -> 2 changed
+[9/10] exposed ...... 28 path(s) -> 0 confirmed
+[10/10] checks ...... 40 url/param pair(s) -> 3 finding(s)
 
-reconkit - appsec-lab.vercel.app - 1 host(s) - 18.7s
-
-HOST                   STATUS  SCHEME  SERVER        TITLE
------------------------------------------------------------------------------------
-appsec-lab.vercel.app     200  https   Vercel        Home - AppSec Lab
-
-HOST                   OPEN TCP PORTS
------------------------------------------
-appsec-lab.vercel.app  80, 443
-
-summary: 1/1 alive, 2 open port(s)
-[out] json written to scan.json
+summary: 1/1 alive, 2 open port(s), 2 parameter(s), 0 exposed file(s), 3 finding(s)
 ```
 
-crt.sh rate-limits some shared runner addresses; when that happens the run says so and
-continues with the base domain plus whatever the wordlist finds.
+and the findings it printed:
 
-## Example run
-
-Against the author's own app, `appsec-lab.vercel.app` (2026-12-06):
-
-```console
-$ python3 reconkit.py -d appsec-lab.vercel.app -o scan.json
-[1/4] crt.sh ....... unavailable
-[1/4] wildcard DNS . yes (*.appsec-lab.vercel.app -> 64.29.17.3), brute skipped
-[1/4] total ........ 1 host(s) (base domain included)
-[2/4] resolving 1 host(s)
-[3/4] probing http and https
-[4/4] scanning 2 port(s): 80,443
-
-reconkit - appsec-lab.vercel.app - 1 host(s) - 6.5s
-
-HOST                   STATUS  SCHEME  SERVER        TECH                          TITLE
------------------------------------------------------------------------------------------------------------------
-appsec-lab.vercel.app     200  https   Vercel        Vercel                        Home - AppSec Lab
-
-HOST                   OPEN TCP PORTS
------------------------------------------
-appsec-lab.vercel.app  80, 443
-
-summary: 1/1 alive, 2 open port(s)
-
-TECH STACK
------------------------------------------------------------------------------------
-appsec-lab.vercel.app  Vercel
-[out] json written to scan4.json
+```
+[xss] http://demo.testfire.net/?content
+    payload : "><rkxumbotkrz>
+    evidence: ... The requested resource (/static/"><rkxumbotkrz>) is not available ...
+[login-form] http://demo.testfire.net/login.jsp
+    payload : -
+    evidence: <form action="doLogin" method="post" name="login" id="login" ...>
 ```
 
-Two things that run shows, and why they are reported instead of hidden: the host is on a
-Vercel wildcard certificate, so certificate transparency has no subdomains to give, and the
-domain answers for *any* label, so the wordlist pass is skipped rather than reporting a
-hundred identical wildcard hits.
-
-Enumeration on its own, passive, no probing:
-
-```console
-$ python3 reconkit.py -d example.com --enum-only
-[1/4] crt.sh ....... 7 names
-[1/4] total ........ 7 host(s) (base domain included)
-dev.example.com
-emudhra-lab.example.com
-example.com
-m.example.com
-products.example.com
-support.example.com
-www.example.com
-```
+Nothing is inferred: every row is something the server actually answered.
 
 ## Technology detection
 
@@ -433,3 +407,30 @@ the file name.
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
+
+## Authorisation
+
+Only point this at systems you own or have written permission to test: your own lab, a CTF
+challenge, a bug bounty program's in-scope hosts, or a client engagement. Scanning systems
+without permission is illegal in most places and is not what this tool is for. The scan
+phases are GET only, nothing is written, uploaded, executed or submitted, no credentials
+are tried, and every phase stops on 403/429/503 or throttling.
+
+See [SECURITY.md](SECURITY.md) for how to report a problem in the tool itself.
+
+## Roadmap
+
+- [ ] a `--resume` file so a long scan can be continued
+- [ ] a proper subdomain takeover check (dangling CNAMEs) - detection only
+- [ ] SARIF output for code scanning dashboards
+- [ ] a small `reconkit diff` that compares two JSON results
+- [ ] more checks, still GET only: SSRF-prone parameters, host-header reflection
+
+## Contributing
+
+Issues and pull requests are welcome - see [CONTRIBUTING.md](CONTRIBUTING.md). Run
+`ruff check .` and `pytest -q` before opening one; CI runs both on 3.9 and 3.12.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). Copyright (c) 2026 Mohamed Samy.
