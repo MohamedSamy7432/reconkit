@@ -16,6 +16,10 @@ on:
         description: "Only enumerate subdomains (skip the alive probe and port scan)"
         type: boolean
         default: false
+      nuclei:
+        description: "Also run nuclei against the live hosts (installs nuclei and its templates first)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,7 +28,7 @@ jobs:
   scan:
     name: reconkit
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
@@ -34,11 +38,26 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install nuclei
+        if: ${{ inputs.nuclei }}
+        run: |
+          set -euo pipefail
+          version=$(curl -fsSL https://api.github.com/repos/projectdiscovery/nuclei/releases/latest \
+            | grep -m1 '"tag_name"' | cut -d'"' -f4)
+          echo "installing nuclei ${version}"
+          curl -fsSL -o nuclei.zip \
+            "https://github.com/projectdiscovery/nuclei/releases/download/${version}/nuclei_${version#v}_linux_amd64.zip"
+          unzip -q nuclei.zip nuclei
+          sudo install -m 0755 nuclei /usr/local/bin/nuclei
+          nuclei -version
+          nuclei -update-templates -duc
+
       - name: Run reconkit
         env:
           DOMAIN: ${{ inputs.domain }}
           PORTS: ${{ inputs.ports }}
           ENUM_ONLY: ${{ inputs.enum_only }}
+          NUCLEI: ${{ inputs.nuclei }}
         run: |
           set -euo pipefail
           args=(-d "$DOMAIN" -o scan.json)
@@ -49,6 +68,9 @@ jobs:
           fi
           if [ "$ENUM_ONLY" = "true" ]; then
             args+=(--enum-only)
+          fi
+          if [ "$NUCLEI" = "true" ]; then
+            args+=(--nuclei)
           fi
           echo "running: python3 reconkit.py ${args[*]}"
           python3 reconkit.py "${args[@]}" 2>&1 | tee recon.log
