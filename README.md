@@ -46,6 +46,48 @@ reconkit.py -d example.com [options]
   -q, --quiet           only print the summary
 ```
 
+## Run it in the cloud (GitHub Actions)
+
+No local machine needed. Open the repository's **Actions** tab, pick **recon scan** in the
+left column, press **Run workflow**, type a domain and start it. The scan runs on a
+GitHub-hosted runner and prints to the run log; the same output is copied to the run
+summary, and the JSON result is attached to the run as the `reconkit-json` artefact.
+
+The workflow is [`.github/workflows/recon.yml`](.github/workflows/recon.yml). Its inputs:
+
+| Input | Required | Default | Meaning |
+| --- | --- | --- | --- |
+| `domain` | yes | `appsec-lab.vercel.app` | Domain to scan |
+| `ports` | no | `80,443` | Ports to test; leave empty to skip the port scan |
+| `enum_only` | no | `false` | Only enumerate subdomains, skip probing |
+
+A real run from a GitHub runner (6 December 2026):
+
+```
+[1/4] crt.sh ....... unavailable
+[1/4] wildcard DNS . yes (*.appsec-lab.vercel.app -> 216.198.79.67), brute skipped
+[1/4] total ........ 1 host(s) (base domain included)
+[2/4] resolving 1 host(s)
+[3/4] probing http and https
+[4/4] scanning 2 port(s): 80,443
+
+reconkit - appsec-lab.vercel.app - 1 host(s) - 18.7s
+
+HOST                   STATUS  SCHEME  SERVER        TITLE
+-----------------------------------------------------------------------------------
+appsec-lab.vercel.app     200  https   Vercel        Home - AppSec Lab
+
+HOST                   OPEN TCP PORTS
+-----------------------------------------
+appsec-lab.vercel.app  80, 443
+
+summary: 1/1 alive, 2 open port(s)
+[out] json written to scan.json
+```
+
+crt.sh rate-limits some shared runner addresses; when that happens the run says so and
+continues with the base domain plus whatever the wordlist finds.
+
 ## Example run
 
 Against the author's own app, `appsec-lab.vercel.app` (2026-12-06):
