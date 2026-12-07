@@ -22,6 +22,7 @@ from .params import PARAM_MAX_URLS, PARAM_NAMES, param_scan
 from .ports import scan_ports
 from .probe import Host, http_probe, resolve
 from .report import print_summary, rank_results, write_reports
+from .scope import describe, filter_hosts, load_scope
 from .takeover import check_takeover
 from .util import log
 from .wayback import WAYBACK_PROBE, wayback_urls
@@ -32,10 +33,16 @@ def parse_args(argv):
         prog="reconkit",
         description="Enumerate subdomains, probe live hosts, scan a few TCP ports "
                     "and print one summary. Only test domains you own or are authorised to test.",
+        epilog="A finding you confirmed by hand can be turned into a HackerOne draft: "
+               "reconkit h1 --finding finding.json",
     )
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("-d", "--domain", help="domain to start from, e.g. example.com")
     target.add_argument("-f", "--hosts-file", help="file with one host per line; skips enumeration")
+    parser.add_argument("--scope", metavar="FILE",
+                        help="scope file: hosts inside it are enumerated, probed and scanned, "
+                             "hosts outside it are listed in the report and never contacted "
+                             "(one entry per line: example.com, *.example.com, a full URL or a host)")
     parser.add_argument("--sources", default="crt,brute",
                         help="comma list: crt, brute, subfinder, hackertarget, certspotter, otx "
                              "(default: crt,brute); crt falls back to certspotter and otx when "
@@ -167,6 +174,25 @@ def _run(argv=None):
         sources = [s.strip() for s in args.sources.split(",") if s.strip()]
         names = enumerate_subdomains(domain, sources, args.timeout, args.quiet, total_steps)
         log(f"1/{total_steps}", f"total ........ {len(names)} host(s) (base domain included)", args.quiet)
+
+    scope_info = None
+    if args.scope:
+        try:
+            rules = load_scope(args.scope)
+        except (OSError, ValueError) as exc:
+            print(f"[!] {exc}", file=sys.stderr)
+            return 1
+        inside, outside = filter_hosts(names, rules)
+        scope_info = {
+            "file": args.scope,
+            "rules": [describe(rule) for rule in rules],
+            "in_scope": inside,
+            "out_of_scope": outside,
+        }
+        log(f"1/{total_steps}",
+            f"scope ........ {len(inside)} of {len(names)} host(s) in scope, {len(outside)} "
+            f"blocked and never contacted", args.quiet)
+        names = inside
 
     if args.limit and len(names) > args.limit:
         names = names[: args.limit]
@@ -382,6 +408,7 @@ def _run(argv=None):
         "exposed": exposed or [],
         "checks": checks or [],
         "takeover": takeover,
+        "scope": scope_info,
         "ranked": ranked,
         "wayback": wayback,
         "gau": gau,
@@ -406,7 +433,7 @@ def _run(argv=None):
             log("watch", f"{baseline_path}: first run saved as the baseline", args.quiet)
 
     print_summary(domain, hosts, ports, time.time() - started, nuclei_result, dirs, params,
-                  exposed, checks, ranked, wayback, js, takeover, changes)
+                  exposed, checks, ranked, wayback, js, takeover, changes, scope_info)
     if not args.no_report:
         payload["report"] = write_reports(payload)
         log("out", f"report written to {payload['report']['html']}", args.quiet)
@@ -419,6 +446,11 @@ def _run(argv=None):
 
 def main(argv=None):
     """Entry point: exit code 0 on success, 1 on an ordinary error, 130 on Ctrl-C."""
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == "h1":
+        from .h1 import main as h1_main
+
+        return h1_main(argv[1:])
     try:
         return _run(argv)
     except KeyboardInterrupt:

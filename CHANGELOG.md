@@ -3,6 +3,30 @@
 All notable changes to reconkit. The tool follows a simple version scheme: a minor
 number for each feature set, a patch number for fixes.
 
+## 1.9 - 2026-12-07
+
+- `--scope FILE`: a scope guard. The file lists what the program covers - bare domains,
+  `*.wildcards`, full URLs and hosts with a port - and every host the run turns up is
+  checked against it. Hosts an entry covers are enumerated, probed and scanned as usual;
+  hosts nothing covers are not resolved, not probed, not port scanned and never sent a
+  request. They are listed in the console under `SCOPE` and in both reports under
+  "Out of scope - never contacted", each with the reason it was blocked, and the rules
+  themselves are printed so a skipped host is never a mystery. A bare domain is exact:
+  `example.com` does not allow `www.example.com`, while `*.example.com` allows the
+  subdomains and not the apex. An empty scope file stops the run instead of treating
+  every host as out of scope.
+- `reconkit h1 --finding FILE` (or the same values as flags): writes a HackerOne
+  submission draft in the shape the form asks for - title, severity, affected asset,
+  weakness, summary, steps to reproduce, proof of concept as a request and a response,
+  impact, remediation, references. It refuses to write anything when a section is
+  missing, when severity is outside HackerOne's set, or when the proof of concept has no
+  request or no response, and it says exactly what is missing. Flags override the file.
+- Tests: the scope matcher (wildcard, bare domain, full URL, port, IP, case), a run
+  where an out-of-scope host is never resolved or probed, the blocked host in both
+  report formats, and the HackerOne draft (complete, refused, flags, broken file).
+- `pyproject.toml` now carries the version the tool reports; it still said 1.7.0 while
+  the package said 1.8.
+
 ## 1.8 - 2026-12-07
 
 - Subdomain enumeration no longer dies when crt.sh is unavailable. `crt` now falls back to

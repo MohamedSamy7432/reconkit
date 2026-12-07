@@ -11,7 +11,9 @@ read-only verification checks, historical URLs from the Wayback Machine, and a l
 site's own JavaScript. One command, standard library only, and a report you can hand over.
 
 It is built for CTFs, bug bounty recon and lab work. It does not exploit anything, does
-not try credentials, and stops when a host asks it to.
+not try credentials, and stops when a host asks it to. Two things keep it honest about
+that: a scope guard that refuses to touch a host the program does not cover, and a
+HackerOne draft command for the finding you confirmed by hand.
 
 ## What it does
 
@@ -29,6 +31,7 @@ not try credentials, and stops when a host asks it to.
 | JavaScript | `--js` | endpoints and secret-shaped strings in the site's own scripts, masked |
 | Nuclei | `--nuclei` | nuclei findings if nuclei is installed, skipped cleanly if not |
 | CTF mode | `--ctf` | all of the above that makes sense on one target, ranked |
+| Scope guard | `--scope` | hosts outside the program's scope are listed and never contacted |
 
 ## Install
 
@@ -55,6 +58,72 @@ python reconkit.py -f hosts.txt --checks --params --cookie 'session=...' -o scan
 Every run writes a self-contained HTML report and a markdown copy next to you, unless you
 pass `--no-report`.
 
+## Staying inside the program's scope
+
+A program's scope is usually a list: bare domains, wildcards, sometimes a full URL or a
+host with a port. `--scope` takes that list from a file and decides, for every host the
+run turns up, whether it may be touched at all.
+
+```text
+# scope.txt - one entry per line, # starts a comment
+example.com                 the exact host only
+*.shop.example.com          any subdomain, the apex itself is not included
+https://api.example.com/v1  a full URL - its host is what counts
+203.0.113.10                an IP address, exact
+```
+
+```bash
+python reconkit.py -d example.com --scope scope.txt --checks --params
+```
+
+Hosts an entry covers are enumerated, probed and scanned as usual. Hosts nothing covers
+are not resolved, not probed, not port scanned and never sent a request: they are listed
+in the console under `SCOPE` and in the report under "Out of scope - never contacted",
+each with the reason it was blocked. The rules themselves are printed too, so a host that
+was skipped is never a mystery.
+
+A bare domain is not a wildcard. `example.com` allows `example.com` and blocks
+`www.example.com`; list both, or use `*.example.com` for the subdomains. That is the
+strict reading most programs use, and the one that keeps a scan out of trouble.
+
+## HackerOne submission draft
+
+`reconkit h1` takes a finding you already confirmed by hand and writes the submission in
+the shape HackerOne's form asks for: title, severity, affected asset, summary, steps to
+reproduce, proof of concept (request and response), impact, remediation, references.
+
+```json
+{
+  "title": "Reflected XSS on the search page",
+  "severity": "high",
+  "asset": "https://shop.example.com/search",
+  "weakness": "CWE-79 Cross-site Scripting (XSS) - Reflected",
+  "summary": "The q parameter is echoed into the page without encoding.",
+  "steps": ["Open https://shop.example.com/search?q=test", "Replace test with the payload"],
+  "poc": {"request": "GET /search?q=... HTTP/1.1", "response": "HTTP/1.1 200 OK ..."},
+  "impact": "Script runs in the victim's session and can read the cart.",
+  "remediation": "Encode the parameter on output.",
+  "references": ["https://owasp.org/www-community/attacks/xss/"]
+}
+```
+
+```bash
+python reconkit.py h1 --finding finding.json     # writes hackerone-reflected-xss-....md
+
+python reconkit.py h1 --title "IDOR on an invoice" --severity medium \
+  --asset https://api.example.com/invoices/1 \
+  --summary "Any signed-in user can read another user's invoice." \
+  --steps "Sign in as user A" --steps "Request /invoices/2" \
+  --poc "GET /invoices/2 -> 200 with another user's invoice" \
+  --impact "Other customers' personal data is readable."
+```
+
+Flags win over the file, so one field can be fixed without editing it. Severity has to be
+one of HackerOne's (`none`, `low`, `medium`, `high`, `critical`), and the command refuses
+to write anything when a section is missing or the proof of concept has no request or no
+response: it prints what is missing and exits 1. The output is plain markdown for the
+report body. Nothing is submitted for you.
+
 ## Crawling deeper, takeovers and watching for changes
 
 Three options from 1.7 that are worth a minute:
@@ -78,6 +147,7 @@ Three options from 1.7 that are worth a minute:
 | --- | --- | --- |
 | `-d, --domain` | - | domain to start from |
 | `-f, --hosts-file` | - | file with one host per line; skips enumeration |
+| `--scope` | - | scope file; hosts it does not cover are listed in the report and never contacted |
 | `--sources` | `crt,brute` | comma list: `crt`, `brute`, `subfinder`, `hackertarget`, `certspotter`, `otx`; `crt` falls back to Cert Spotter and OTX when crt.sh is down |
 | `--gau` | off | pull historical URLs with gau (Wayback + Common Crawl) and probe them |
 | `--katana` | off | crawl the live hosts with katana and probe what it finds |
@@ -373,9 +443,11 @@ the file name.
 ```json
 {
   "target": "appsec-lab.vercel.app",
-  "tool": {"name": "reconkit", "version": "1.1"},
+  "tool": {"name": "reconkit", "version": "1.9"},
   "scanned_at": "2026-12-06T02:11:42Z",
   "ports_tested": [80, 443],
+  "scope": {"file": "scope.txt", "rules": ["example.com - this exact host only"],
+            "in_scope": ["example.com"], "out_of_scope": []},
   "hosts": [
     {
       "name": "appsec-lab.vercel.app",
@@ -454,6 +526,7 @@ See [SECURITY.md](SECURITY.md) for how to report a problem in the tool itself.
 - [ ] SARIF output for code scanning dashboards
 - [ ] a small `reconkit diff` that compares two JSON results
 - [ ] more checks, still GET only: SSRF-prone parameters, host-header reflection
+- [ ] `--scope` entries taken straight from a program's API instead of a hand-kept file
 
 ## Contributing
 

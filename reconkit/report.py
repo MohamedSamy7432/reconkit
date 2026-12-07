@@ -95,6 +95,23 @@ def write_reports(payload, out_dir="."):
                          + "".join(f"<li>{_h(line)}</li>" for line in _changes_lines(changes))
                          + "</ul>")
 
+    scope = payload.get("scope")
+    scope_block = ""
+    if scope:
+        blocked = scope.get("out_of_scope") or []
+        blocked_rows = "".join(
+            f"<tr><td>{_h(row['host'])}</td><td>{_h(row['reason'])}</td></tr>"
+            for row in blocked) or "<tr><td colspan=2>none</td></tr>"
+        scope_block = (
+            "<h2>Scope</h2>"
+            f"<p class=note>{_h(scope['file'])}: {len(scope['rules'])} entr(y/ies), "
+            f"{len(scope.get('in_scope') or [])} host(s) in scope. A host is in scope only when "
+            "an entry covers it; a bare domain does not cover its subdomains.</p><ul>"
+            + "".join(f"<li><code>{_h(rule)}</code></li>" for rule in scope["rules"])
+            + "</ul><h2>Out of scope - never contacted</h2>"
+              "<table><tr><th>Host</th><th>Why it was blocked</th></tr>"
+            + blocked_rows + "</table>")
+
     host_rows = "".join(
         f"<tr><td>{_h(h['name'])}</td><td>{h['status'] or '-'}</td><td>{_h(h['scheme'] or '-')}</td>"
         f"<td>{_h(h['server'] or '-')}</td><td>{_h(', '.join(h['tech']) or '-')}</td>"
@@ -156,6 +173,7 @@ def write_reports(payload, out_dir="."):
 <h1>reconkit report</h1>
 <p class="sub">{_h(payload['target'])} &middot; {_h(payload['scanned_at'])} &middot; reconkit {_h(payload['tool']['version'])}</p>
 {changes_block}
+{scope_block}
 {("<h2>Start here</h2><ol>" + "".join(f"<li><b>[{_h(r['kind'])}]</b> {_h(r['label'])}<br><span class=note>{_h(r['detail'])}</span></li>" for r in ranked[:8]) + "</ol>") if ranked else ""}
 <h2>Summary</h2>
 <table>
@@ -203,6 +221,17 @@ listed here; nothing is inferred. Use it only on systems you own or are authoris
         md += ["## Changes since the last run", ""]
         md += [f"- {line}" for line in _changes_lines(changes)]
         md += [""]
+    if scope:
+        md += ["## Scope", "",
+               f"From {scope['file']}: {len(scope['rules'])} entr(y/ies), "
+               f"{len(scope.get('in_scope') or [])} host(s) in scope. A host is in scope only "
+               "when an entry covers it; a bare domain does not cover its subdomains.", ""]
+        md += [f"- `{rule}`" for rule in scope["rules"]]
+        md += ["", "## Out of scope - never contacted", "",
+               "| Host | Why it was blocked |", "| --- | --- |"]
+        md += [f"| {row['host']} | {row['reason']} |" for row in scope.get("out_of_scope") or []] \
+            or ["| none | |"]
+        md += [""]
     md += ["## Hosts", "",
           "| Host | Status | Scheme | Server | Tech | Title |", "| --- | --- | --- | --- | --- | --- |"]
     for h in hosts:
@@ -247,7 +276,7 @@ listed here; nothing is inferred. Use it only on systems you own or are authoris
 
 def print_summary(domain, hosts, ports, elapsed, nuclei=None, dirs=None, params=None,
                   exposed=None, checks=None, ranked=None, wayback=None, js=None,
-                  takeover=None, changes=None):
+                  takeover=None, changes=None, scope=None):
     width = max([len(h.name) for h in hosts] + [12])
     tech_width = 28
     print()
@@ -258,6 +287,19 @@ def print_summary(domain, hosts, ports, elapsed, nuclei=None, dirs=None, params=
         print("-" * (width + 20))
         for line in _changes_lines(changes):
             print(line)
+    if scope:
+        blocked = scope.get("out_of_scope") or []
+        print()
+        print(f"SCOPE ({scope['file']}, {len(scope['rules'])} entr(y/ies))")
+        print("-" * (width + 20))
+        for rule in scope["rules"]:
+            print(f"  {rule}")
+        print(f"in scope: {len(scope.get('in_scope') or [])} host(s); blocked: {len(blocked)} "
+              "host(s) - no request was sent to them")
+        for row in blocked[:15]:
+            print(f"  {row['host']:<{width}}  {row['reason']}")
+        if len(blocked) > 15:
+            print(f"  ... and {len(blocked) - 15} more in the report")
     print()
     print(f"{'HOST':<{width}}  {'STATUS':>6}  {'SCHEME':<6}  {'SERVER':<12}  "
           f"{'TECH':<{tech_width}}  TITLE")
