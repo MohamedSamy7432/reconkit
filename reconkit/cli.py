@@ -34,7 +34,9 @@ def parse_args(argv):
     target.add_argument("-d", "--domain", help="domain to start from, e.g. example.com")
     target.add_argument("-f", "--hosts-file", help="file with one host per line; skips enumeration")
     parser.add_argument("--sources", default="crt,brute",
-                        help="comma list: crt, brute, subfinder, hackertarget (default: crt,brute)")
+                        help="comma list: crt, brute, subfinder, hackertarget, certspotter, otx "
+                             "(default: crt,brute); crt falls back to certspotter and otx when "
+                             "crt.sh returns nothing")
     parser.add_argument("-p", "--ports", default=DEFAULT_PORTS,
                         help=f"comma list of TCP ports to test (default: {DEFAULT_PORTS}); use '' to skip")
     parser.add_argument("-t", "--threads", type=int, default=20, help="worker threads (default: 20)")
