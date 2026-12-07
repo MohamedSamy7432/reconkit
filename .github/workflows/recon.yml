@@ -76,6 +76,22 @@ on:
         description: "Also run nuclei against the live hosts (installs nuclei and its templates first)"
         type: boolean
         default: false
+      subfinder:
+        description: "Also ask subfinder (30+ passive sources) for subdomains; installs it first"
+        type: boolean
+        default: false
+      gau:
+        description: "Also pull historical URLs with gau (Wayback + Common Crawl); installs it first"
+        type: boolean
+        default: false
+      katana:
+        description: "Also crawl the live hosts with katana and probe the pages it finds; installs it first"
+        type: boolean
+        default: false
+      gf:
+        description: "Also keep only URLs matching a gf pattern (ssrf, redirect, sqli, xss, lfi, rce, idor, debug_logic); installs it first"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -121,6 +137,59 @@ jobs:
           restore-keys: |
             reconkit-baseline-${{ inputs.domain }}-
 
+      - name: Set up Go for the optional tools
+        if: ${{ inputs.subfinder || inputs.gau || inputs.gf || inputs.katana }}
+        continue-on-error: true
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+
+      - name: Install the optional Go tools
+        if: ${{ inputs.subfinder || inputs.gau || inputs.gf || inputs.katana }}
+        continue-on-error: true
+        env:
+          SUBFINDER: ${{ inputs.subfinder }}
+          GAU: ${{ inputs.gau }}
+          KATANA: ${{ inputs.katana }}
+          GF: ${{ inputs.gf }}
+        run: |
+          set -uo pipefail
+          say () { echo "- $1" >> "$GITHUB_STEP_SUMMARY"; }
+          if [ "$SUBFINDER" = "true" ]; then
+            if go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest; then
+              say "subfinder installed"
+            else
+              say "subfinder install failed - the step will be skipped, the scan carries on"
+            fi
+          fi
+          if [ "$GAU" = "true" ]; then
+            if go install github.com/lc/gau/v2/cmd/gau@latest; then
+              say "gau installed"
+            else
+              say "gau install failed - the step will be skipped, the scan carries on"
+            fi
+          fi
+          if [ "$KATANA" = "true" ]; then
+            if go install github.com/projectdiscovery/katana/cmd/katana@latest; then
+              say "katana installed"
+            else
+              say "katana install failed - the step will be skipped, the scan carries on"
+            fi
+          fi
+          if [ "$GF" = "true" ]; then
+            if go install github.com/tomnomnom/gf@latest; then
+              mkdir -p "$HOME/.gf"
+              if git clone --depth 1 https://github.com/tomnomnom/gf /tmp/gf-src 2>/dev/null; then
+                cp /tmp/gf-src/examples/*.json "$HOME/.gf"/ 2>/dev/null || true
+                say "gf installed with its example patterns"
+              else
+                say "gf installed without patterns - the step will report no matches"
+              fi
+            else
+              say "gf install failed - the step will be skipped, the scan carries on"
+            fi
+          fi
+
       - name: Run reconkit
         env:
           DOMAIN: ${{ inputs.domain }}
@@ -141,9 +210,17 @@ jobs:
           SEED_URL: ${{ inputs.seed_url }}
           TAKEOVER: ${{ inputs.takeover }}
           WATCH: ${{ inputs.watch }}
+          SUBFINDER: ${{ inputs.subfinder }}
+          GAU: ${{ inputs.gau }}
+          KATANA: ${{ inputs.katana }}
+          GF: ${{ inputs.gf }}
         run: |
           set -euo pipefail
-          args=(-d "$DOMAIN" -o scan.json)
+          SOURCES="crt,brute"
+          if [ "$SUBFINDER" = "true" ]; then
+            SOURCES="$SOURCES,subfinder"
+          fi
+          args=(-d "$DOMAIN" -o scan.json --sources "$SOURCES")
           if [ -n "${PORTS:-}" ]; then
             args+=(-p "$PORTS")
           else
@@ -194,6 +271,15 @@ jobs:
           if [ "$TAKEOVER" = "true" ] && [ "$ENUM_ONLY" != "true" ]; then
             args+=(--takeover)
           fi
+          if [ "$GAU" = "true" ] && [ "$ENUM_ONLY" != "true" ]; then
+            args+=(--gau)
+          fi
+          if [ "$KATANA" = "true" ] && [ "$ENUM_ONLY" != "true" ]; then
+            args+=(--katana)
+          fi
+          if [ "$GF" = "true" ] && [ "$ENUM_ONLY" != "true" ]; then
+            args+=(--gf)
+          fi
           if [ "$WATCH" = "true" ]; then
             args+=(--watch --baseline "baseline/${DOMAIN}.json")
           fi
@@ -221,11 +307,15 @@ jobs:
           SEED_URL: ${{ inputs.seed_url }}
           TAKEOVER: ${{ inputs.takeover }}
           WATCH: ${{ inputs.watch }}
+          SUBFINDER: ${{ inputs.subfinder }}
+          GAU: ${{ inputs.gau }}
+          KATANA: ${{ inputs.katana }}
+          GF: ${{ inputs.gf }}
         run: |
           {
             echo "### reconkit scan"
             echo
-            echo "domain \`${DOMAIN}\` | ports \`${PORTS:-none}\` | enum_only \`${ENUM_ONLY}\` | dir_brute \`${DIR_BRUTE}\` | params \`${PARAMS}\` | exposed \`${EXPOSED}\` | checks \`${CHECKS}\` | nuclei \`${NUCLEI}\` | ctf \`${CTF}\` | wayback \`${WAYBACK}\` | js \`${JS}\` | header \`${HEADER_SET}\` | cookie \`${COOKIE_SET}\` | delay \`${DELAY:-0}\` | depth \`${DEPTH:-1}\` | seed_url \`${SEED_URL:-none}\` | takeover \`${TAKEOVER}\` | watch \`${WATCH}\`"
+            echo "domain \`${DOMAIN}\` | ports \`${PORTS:-none}\` | enum_only \`${ENUM_ONLY}\` | dir_brute \`${DIR_BRUTE}\` | params \`${PARAMS}\` | exposed \`${EXPOSED}\` | checks \`${CHECKS}\` | nuclei \`${NUCLEI}\` | ctf \`${CTF}\` | wayback \`${WAYBACK}\` | js \`${JS}\` | header \`${HEADER_SET}\` | cookie \`${COOKIE_SET}\` | delay \`${DELAY:-0}\` | depth \`${DEPTH:-1}\` | seed_url \`${SEED_URL:-none}\` | takeover \`${TAKEOVER}\` | watch \`${WATCH}\` | subfinder \`${SUBFINDER}\` | gau \`${GAU}\` | katana \`${KATANA}\` | gf \`${GF}\`"
             echo
             echo "reconkit: \`$(python3 reconkit.py --version 2>/dev/null || echo unknown)\`"
             echo
