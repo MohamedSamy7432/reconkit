@@ -79,6 +79,9 @@ Three options from 1.7 that are worth a minute:
 | `-d, --domain` | - | domain to start from |
 | `-f, --hosts-file` | - | file with one host per line; skips enumeration |
 | `--sources` | `crt,brute` | comma list: `crt`, `brute`, `subfinder`, `hackertarget`, `certspotter`, `otx`; `crt` falls back to Cert Spotter and OTX when crt.sh is down |
+| `--gau` | off | pull historical URLs with gau (Wayback + Common Crawl) and probe them |
+| `--katana` | off | crawl the live hosts with katana and probe what it finds |
+| `--gf` | off | keep only the URLs that match a gf pattern (ssrf, redirect, sqli, xss, lfi, rce, idor, debug_logic) |
 | `-p, --ports` | `80,443` | TCP ports to test; `""` to skip the port scan |
 | `-t, --threads` | `20` | worker threads |
 | `--timeout` | `5` | per-request timeout in seconds |
@@ -422,8 +425,9 @@ the file name.
   real wordlist.
 - Port scanning is a plain TCP connect on the ports you name. Keep the list short and stay
   inside scope.
-- Subfinder is optional. Install it and add `--sources crt,subfinder` to use it; the tool
-  never calls it without being asked.
+- Subfinder, gau, katana and gf are optional. Each is used only when asked for
+  (`--sources ...,subfinder`, `--gau`, `--katana`, `--gf`) and each reports `not installed`
+  and steps aside rather than failing the scan when the binary is missing.
 - Technology detection is heuristic and passive. It never sends an extra request to confirm
   a marker, so treat a hit as a strong hint rather than a fact.
 - Nuclei is optional and only runs with `--nuclei`. Its default templates are not intrusive,
