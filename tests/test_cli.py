@@ -82,3 +82,42 @@ def test_full_scan_with_checks_writes_a_report(server, tmp_path, monkeypatch):
     report = payload["report"]
     assert (tmp_path / report["html"]).is_file()
     assert (tmp_path / report["markdown"]).is_file()
+
+
+def test_ctf_run_with_a_seed_url_and_a_finding_writes_a_report(server, tmp_path, monkeypatch):
+    """A ctf run that actually finds something used to crash while ranking it.
+
+    The ranking call passed the path list where the parameter list belongs, so a
+    parameter row was read as a directory row and raised KeyError: 'host' after
+    the scan had already found the issue.
+    """
+    monkeypatch.setattr("reconkit.cli.load_wordlist", lambda *a, **k: ["/admin", "/.env"])
+    parsed = urllib.parse.urlsplit(server)
+    hosts_file = tmp_path / "hosts.txt"
+    hosts_file.write_text(f"127.0.0.1:{parsed.port}\n", encoding="utf-8")
+    out = tmp_path / "scan.json"
+    monkeypatch.chdir(tmp_path)
+
+    code = main([
+        "-f", str(hosts_file),
+        "-p", "",
+        "-o", str(out),
+        "--timeout", "3",
+        "-t", "2",
+        "--ctf",
+        "--seed-url", f"{server}/search",
+        "--quiet",
+    ])
+
+    assert code == 0
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert payload["params"], payload["params"]
+    assert payload["checks"], payload["checks"]
+    kinds = [row["kind"] for row in payload["ranked"]]
+    assert "parameter" in kinds, kinds
+    assert "xss" in kinds, kinds
+    report = payload["report"]
+    assert (tmp_path / report["html"]).is_file()
+    markdown = (tmp_path / report["markdown"]).read_text(encoding="utf-8")
+    assert "xss" in markdown.lower()
+    assert "/search" in markdown
