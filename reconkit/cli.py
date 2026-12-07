@@ -13,7 +13,10 @@ from .checks import CHECK_MAX_PAIRS, CHECK_TIMEOUT, CRAWL_MAX_DEPTH, discover_ur
 from .dirs import dir_brute, load_wordlist
 from .enum import enumerate_subdomains
 from .exposed import EXPOSED_PATHS, exposed_scan
+from .gau import GAU_PROBE, gau_urls
+from .gf import gf_filter
 from .js import js_scan
+from .katana import KATANA_PROBE, katana_urls
 from .nuclei import run_nuclei
 from .params import PARAM_MAX_URLS, PARAM_NAMES, param_scan
 from .ports import scan_ports
@@ -83,6 +86,13 @@ def parse_args(argv):
                         help="seconds to wait before each request, to keep the rate low (default: 0)")
     parser.add_argument("--wayback", action="store_true",
                         help="pull historical URLs for the domain from the Wayback CDX API and probe them")
+    parser.add_argument("--gau", action="store_true",
+                        help="pull historical URLs with gau (Wayback and Common Crawl) and probe them")
+    parser.add_argument("--katana", action="store_true",
+                        help="crawl the live hosts with katana and probe the pages it finds")
+    parser.add_argument("--gf", action="store_true",
+                        help="keep only the collected URLs that match a gf pattern (ssrf, redirect, "
+                             "sqli, xss, lfi, rce, idor, debug_logic) before the parameter and check phases")
     parser.add_argument("--js", action="store_true",
                         help="read the site's own JavaScript for endpoints and likely secrets")
     parser.add_argument("-H", "--header", action="append", default=[], metavar="NAME: VALUE",
@@ -142,6 +152,9 @@ def _run(argv=None):
         total_steps += 1
     if args.js and not args.enum_only:
         total_steps += 1
+    for wanted in (args.gau, args.katana, args.gf):
+        if wanted and not args.enum_only:
+            total_steps += 1
     step = 4
 
     if args.hosts_file:
@@ -234,6 +247,45 @@ def _run(argv=None):
         log(f"{step}/{total_steps}",
             f"wayback ...... {len(history)} historical url(s), {len(wayback)} kept, "
             f"{len(extra)} added to the probe list{note}", args.quiet)
+
+    gau = None
+    if args.gau and not args.enum_only:
+        history, gau_note = gau_urls(domain, max(args.timeout, 10))
+        gau = []
+        for url in history[:GAU_PROBE]:
+            seen = sorted(urllib.parse.parse_qs(urllib.parse.urlsplit(url).query))
+            gau.append({"url": url, "params": seen})
+        same = {urllib.parse.urlsplit(u).netloc for u in seed_urls}
+        extra = [row["url"] for row in gau
+                 if urllib.parse.urlsplit(row["url"]).netloc in same]
+        check_urls = list(dict.fromkeys(list(check_urls) + extra))[:40]
+        step += 1
+        note = f" ({gau_note})" if gau_note else ""
+        log(f"{step}/{total_steps}",
+            f"gau .......... {len(history)} url(s), {len(gau)} kept, "
+            f"{len(extra)} added to the probe list{note}", args.quiet)
+
+    katana = None
+    if args.katana and not args.enum_only:
+        crawled, katana_note = katana_urls(seed_urls, min(args.timeout, 10), depth=depth)
+        same = {urllib.parse.urlsplit(u).netloc for u in seed_urls}
+        katana = [url for url in crawled
+                  if urllib.parse.urlsplit(url).netloc in same][:KATANA_PROBE]
+        check_urls = list(dict.fromkeys(list(check_urls) + katana))[:40]
+        step += 1
+        note = f" ({katana_note})" if katana_note else ""
+        log(f"{step}/{total_steps}",
+            f"katana ....... {len(crawled)} url(s), {len(katana)} added to the probe list{note}",
+            args.quiet)
+
+    gf = None
+    if args.gf and not args.enum_only:
+        kept, gf_note = gf_filter(list(check_urls))
+        gf = kept
+        if kept:
+            check_urls = kept
+        step += 1
+        log(f"{step}/{total_steps}", f"gf ........... {gf_note}", args.quiet)
 
     js = None
     if args.js and not args.enum_only:
@@ -332,6 +384,9 @@ def _run(argv=None):
         "takeover": takeover,
         "ranked": ranked,
         "wayback": wayback,
+        "gau": gau,
+        "katana": katana,
+        "gf": gf,
         "js": js,
         "nuclei": nuclei_result,
     }
