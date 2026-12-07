@@ -95,7 +95,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install nuclei
-        if: ${{ inputs.nuclei && !inputs.enum_only }}
+        if: ${{ (inputs.nuclei || inputs.ctf) && !inputs.enum_only }}
         env:
           NUCLEI_VERSION: "v3.11.1"
         run: |
@@ -226,6 +226,8 @@ jobs:
             echo "### reconkit scan"
             echo
             echo "domain \`${DOMAIN}\` | ports \`${PORTS:-none}\` | enum_only \`${ENUM_ONLY}\` | dir_brute \`${DIR_BRUTE}\` | params \`${PARAMS}\` | exposed \`${EXPOSED}\` | checks \`${CHECKS}\` | nuclei \`${NUCLEI}\` | ctf \`${CTF}\` | wayback \`${WAYBACK}\` | js \`${JS}\` | header \`${HEADER_SET}\` | cookie \`${COOKIE_SET}\` | delay \`${DELAY:-0}\` | depth \`${DEPTH:-1}\` | seed_url \`${SEED_URL:-none}\` | takeover \`${TAKEOVER}\` | watch \`${WATCH}\`"
+            echo
+            echo "reconkit: \`$(python3 reconkit.py --version 2>/dev/null || echo unknown)\`"
             echo
             echo "report: \`$(ls reconkit-report-*.html 2>/dev/null | head -1 || echo none)\`"
             echo
