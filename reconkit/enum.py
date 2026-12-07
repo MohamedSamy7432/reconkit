@@ -47,6 +47,67 @@ def from_hackertarget(domain, timeout):
             names.add(clean)
     return names, f"{len(names)} names"
 
+def from_certspotter(domain, timeout):
+    """Certificate transparency through Cert Spotter (free tier, no key needed)."""
+    data = fetch_json(
+        "https://api.certspotter.com/v1/issuances"
+        f"?domain={domain}&include_subdomains=true&expand=dns_names",
+        timeout,
+    )
+    if not isinstance(data, list):
+        return set(), "unavailable"
+    names = set()
+    for row in data:
+        if not isinstance(row, dict):
+            continue
+        for value in row.get("dns_names") or []:
+            clean = normalise(str(value), domain)
+            if clean:
+                names.add(clean)
+    return names, f"{len(names)} names"
+
+
+def from_otx(domain, timeout):
+    """AlienVault OTX passive DNS (free, no key needed)."""
+    data = fetch_json(
+        f"https://otx.alienvault.com/api/v1/indicators/domain/{domain}/passive_dns",
+        timeout,
+    )
+    if not isinstance(data, dict):
+        return set(), "unavailable"
+    names = set()
+    for row in data.get("passive_dns") or []:
+        if not isinstance(row, dict):
+            continue
+        clean = normalise(str(row.get("hostname", "")), domain)
+        if clean:
+            names.add(clean)
+    return names, f"{len(names)} names"
+
+
+CT_FALLBACKS = (("certspotter ..", from_certspotter), ("otx ..........", from_otx))
+
+
+def from_ct(domain, timeout, quiet, total_steps=4):
+    """crt.sh first; when it comes back empty, try the other free CT/passive feeds.
+
+    A single provider outage used to zero the host list, which is fatal on a domain
+    with wildcard DNS because the brute-force pass is skipped there.
+    """
+    found, note = from_crtsh(domain, timeout)
+    if found:
+        log(f"1/{total_steps}", f"crt.sh ....... {note}", quiet)
+        return found
+    log(f"1/{total_steps}", f"crt.sh ....... {note}, trying fallbacks", quiet)
+    for label, source in CT_FALLBACKS:
+        extra, fallback_note = source(domain, timeout)
+        log(f"1/{total_steps}", f"{label} {fallback_note}", quiet)
+        found |= extra
+        if found:
+            break
+    return found
+
+
 def from_subfinder(domain, timeout):
     """Use the subfinder binary when it is installed."""
     import shutil
@@ -95,9 +156,15 @@ def from_bruteforce(domain, wordlist, timeout):
 def enumerate_subdomains(domain, sources, timeout, quiet, total_steps=4):
     names = {domain}
     if "crt" in sources:
-        found, note = from_crtsh(domain, timeout)
+        names |= from_ct(domain, timeout, quiet, total_steps)
+    if "certspotter" in sources:
+        found, note = from_certspotter(domain, timeout)
         names |= found
-        log(f"1/{total_steps}", f"crt.sh ....... {note}", quiet)
+        log(f"1/{total_steps}", f"certspotter .. {note}", quiet)
+    if "otx" in sources:
+        found, note = from_otx(domain, timeout)
+        names |= found
+        log(f"1/{total_steps}", f"otx .......... {note}", quiet)
     if "hackertarget" in sources:
         found, note = from_hackertarget(domain, timeout)
         names |= found
