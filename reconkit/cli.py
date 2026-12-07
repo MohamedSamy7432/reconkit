@@ -313,7 +313,8 @@ def _run(argv=None):
     if off and not args.enum_only:
         log("off", "not run ...... " + ", ".join(off), args.quiet)
 
-    ranked = rank_results(exposed, checks, dirs, params, takeover) if args.ctf else []
+    ranked = (rank_results(exposed=exposed, checks=checks, params=params, dirs=dirs,
+                           takeover=takeover) if args.ctf else [])
 
     payload = {
         "target": domain,
