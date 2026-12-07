@@ -17,7 +17,7 @@ not try credentials, and stops when a host asks it to.
 
 | Phase | Flag | What you get |
 | --- | --- | --- |
-| Enumeration | always on | subdomains from crt.sh, HackerTarget, subfinder and an optional brute-force pass |
+| Enumeration | always on | subdomains from crt.sh (with Cert Spotter and OTX fallbacks), HackerTarget, subfinder and an optional brute-force pass |
 | Probe | always on | alive hosts, status, server, title, redirect chain |
 | Ports | `-p` | which of the ports you listed are open |
 | Technology | always on | server, framework and language hints from headers, cookies and body |
@@ -78,7 +78,7 @@ Three options from 1.7 that are worth a minute:
 | --- | --- | --- |
 | `-d, --domain` | - | domain to start from |
 | `-f, --hosts-file` | - | file with one host per line; skips enumeration |
-| `--sources` | `crt,brute` | comma list: `crt`, `brute`, `subfinder`, `hackertarget` |
+| `--sources` | `crt,brute` | comma list: `crt`, `brute`, `subfinder`, `hackertarget`, `certspotter`, `otx`; `crt` falls back to Cert Spotter and OTX when crt.sh is down |
 | `-p, --ports` | `80,443` | TCP ports to test; `""` to skip the port scan |
 | `-t, --threads` | `20` | worker threads |
 | `--timeout` | `5` | per-request timeout in seconds |
@@ -413,8 +413,11 @@ the file name.
 
 ## Notes and limits
 
-- crt.sh is a free public service and is sometimes slow or returns a 502. The tool retries
-  and reports `unavailable` rather than failing the run.
+- crt.sh is a free public service and is sometimes slow or returns a 502. The tool retries,
+  then falls back to Cert Spotter and then AlienVault OTX, both free and keyless, and reports
+  what each source gave rather than failing the run. On a domain with wildcard DNS the
+  fallbacks are what keep the host list from collapsing to the base domain, because the
+  brute-force pass is skipped there.
 - The wordlist pass resolves 25 common names. It is a sanity check, not a substitute for a
   real wordlist.
 - Port scanning is a plain TCP connect on the ports you name. Keep the list short and stay
