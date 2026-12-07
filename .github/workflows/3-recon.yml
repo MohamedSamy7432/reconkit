@@ -1,0 +1,376 @@
+name: recon scan
+
+# Manual trigger: Actions tab -> "recon scan" -> Run workflow, type a domain.
+on:
+  workflow_dispatch:
+    inputs:
+      domain:
+        description: "Domain to scan, e.g. example.com"
+        required: true
+        default: "appsec-lab.vercel.app"
+      scope:
+        description: "Program scope: hosts to scan, comma or newline separated (example.com, *.example.com); empty scans every host found"
+        required: false
+        default: ""
+      ports:
+        description: "Comma-separated TCP ports to test; leave empty to skip the port scan"
+        required: false
+        default: "80,443"
+      enum_only:
+        description: "Only enumerate subdomains (skip the alive probe and port scan)"
+        type: boolean
+        default: false
+      dir_brute:
+        description: "Also brute-force common paths on each live host (bundled list)"
+        type: boolean
+        default: false
+      params:
+        description: "Also probe common parameter names and report the ones that change a response"
+        type: boolean
+        default: false
+      exposed:
+        description: "Also check well-known sensitive files (.git/HEAD, .env, backups)"
+        type: boolean
+        default: false
+      ctf:
+        description: "CTF mode: turn on dir brute, params, exposed files and the checks, and rank what to look at first"
+        type: boolean
+        default: false
+      wayback:
+        description: "Also pull historical URLs from the Wayback CDX API and probe them"
+        type: boolean
+        default: false
+      js:
+        description: "Also read the site's own JavaScript for endpoints and likely secrets"
+        type: boolean
+        default: false
+      header:
+        description: "Extra request header, e.g. 'Authorization: Bearer ...' (never printed)"
+        required: false
+        default: ""
+      cookie:
+        description: "Cookie header to send with every request (never printed)"
+        required: false
+        default: ""
+      delay:
+        description: "Seconds to wait before each request (0 = none); use 0.5 or 1 to be gentle"
+        required: false
+        default: "0"
+      checks:
+        description: "Also verify common web issues (SQLi, XSS, LFI, open redirect, login forms) - read-only"
+        type: boolean
+        default: false
+      depth:
+        description: "Link hops to follow from the starting page(s) when looking for pages to test (1 = today's behaviour, max 3)"
+        required: false
+        default: "1"
+      seed_url:
+        description: "Start crawling from this page instead of the front page (same host only); comma-separated for more than one"
+        required: false
+        default: ""
+      takeover:
+        description: "Check each subdomain's CNAME against service fingerprints and report the unclaimed ones"
+        type: boolean
+        default: false
+      watch:
+        description: "Compare with the saved baseline for this domain and put only what is new at the top"
+        type: boolean
+        default: false
+      nuclei:
+        description: "Also run nuclei against the live hosts (installs nuclei and its templates first)"
+        type: boolean
+        default: false
+      subfinder:
+        description: "Also ask subfinder (30+ passive sources) for subdomains; installs it first"
+        type: boolean
+        default: false
+      gau:
+        description: "Also pull historical URLs with gau (Wayback + Common Crawl); installs it first"
+        type: boolean
+        default: false
+      katana:
+        description: "Also crawl the live hosts with katana and probe the pages it finds; installs it first"
+        type: boolean
+        default: false
+      gf:
+        description: "Also keep only URLs matching a gf pattern (ssrf, redirect, sqli, xss, lfi, rce, idor, debug_logic); installs it first"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: reconkit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install nuclei
+        if: ${{ (inputs.nuclei || inputs.ctf) && !inputs.enum_only }}
+        env:
+          NUCLEI_VERSION: "v3.11.1"
+        run: |
+          set -euo pipefail
+          echo "installing nuclei ${NUCLEI_VERSION}"
+          curl -fsSL -o nuclei.zip \
+            "https://github.com/projectdiscovery/nuclei/releases/download/${NUCLEI_VERSION}/nuclei_${NUCLEI_VERSION#v}_linux_amd64.zip"
+          unzip -q nuclei.zip nuclei
+          sudo install -m 0755 nuclei /usr/local/bin/nuclei
+          nuclei -version
+          nuclei -update-templates -duc
+          {
+            echo "nuclei `${NUCLEI_VERSION}` installed"
+            nuclei -version 2>&1 | head -3
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Restore the baseline for watch mode
+        if: ${{ inputs.watch }}
+        uses: actions/cache@v4
+        with:
+          path: baseline
+          key: reconkit-baseline-${{ inputs.domain }}-${{ github.run_id }}
+          restore-keys: |
+            reconkit-baseline-${{ inputs.domain }}-
+
+      - name: Set up Go for the optional tools
+        if: ${{ inputs.subfinder || inputs.gau || inputs.gf || inputs.katana }}
+        continue-on-error: true
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+
+      - name: Install the optional Go tools
+        if: ${{ inputs.subfinder || inputs.gau || inputs.gf || inputs.katana }}
+        continue-on-error: true
+        env:
+          SUBFINDER: ${{ inputs.subfinder }}
+          GAU: ${{ inputs.gau }}
+          KATANA: ${{ inputs.katana }}
+          GF: ${{ inputs.gf }}
+        run: |
+          set -uo pipefail
+          say () { echo "- $1" >> "$GITHUB_STEP_SUMMARY"; }
+          if [ "$SUBFINDER" = "true" ]; then
+            if go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest; then
+              say "subfinder installed"
+            else
+              say "subfinder install failed - the step will be skipped, the scan carries on"
+            fi
+          fi
+          if [ "$GAU" = "true" ]; then
+            if go install github.com/lc/gau/v2/cmd/gau@latest; then
+              say "gau installed"
+            else
+              say "gau install failed - the step will be skipped, the scan carries on"
+            fi
+          fi
+          if [ "$KATANA" = "true" ]; then
+            if go install github.com/projectdiscovery/katana/cmd/katana@latest; then
+              say "katana installed"
+            else
+              say "katana install failed - the step will be skipped, the scan carries on"
+            fi
+          fi
+          if [ "$GF" = "true" ]; then
+            if go install github.com/tomnomnom/gf@latest; then
+              mkdir -p "$HOME/.gf"
+              if git clone --depth 1 https://github.com/tomnomnom/gf /tmp/gf-src 2>/dev/null; then
+                cp /tmp/gf-src/examples/*.json "$HOME/.gf"/ 2>/dev/null || true
+                say "gf installed with its example patterns"
+              else
+                say "gf installed without patterns - the step will report no matches"
+              fi
+            else
+              say "gf install failed - the step will be skipped, the scan carries on"
+            fi
+          fi
+
+      - name: Run reconkit
+        env:
+          DOMAIN: ${{ inputs.domain }}
+          SCOPE: ${{ inputs.scope }}
+          PORTS: ${{ inputs.ports }}
+          ENUM_ONLY: ${{ inputs.enum_only }}
+          DIR_BRUTE: ${{ inputs.dir_brute }}
+          PARAMS: ${{ inputs.params }}
+          EXPOSED: ${{ inputs.exposed }}
+          CHECKS: ${{ inputs.checks }}
+          NUCLEI: ${{ inputs.nuclei }}
+          CTF: ${{ inputs.ctf }}
+          DELAY: ${{ inputs.delay }}
+          WAYBACK: ${{ inputs.wayback }}
+          JS: ${{ inputs.js }}
+          HEADER: ${{ inputs.header }}
+          COOKIE: ${{ inputs.cookie }}
+          DEPTH: ${{ inputs.depth }}
+          SEED_URL: ${{ inputs.seed_url }}
+          TAKEOVER: ${{ inputs.takeover }}
+          WATCH: ${{ inputs.watch }}
+          SUBFINDER: ${{ inputs.subfinder }}
+          GAU: ${{ inputs.gau }}
+          KATANA: ${{ inputs.katana }}
+          GF: ${{ inputs.gf }}
+        run: |
+          set -euo pipefail
+          SOURCES="crt,brute"
+          if [ "$SUBFINDER" = "true" ]; then
+            SOURCES="$SOURCES,subfinder"
+          fi
+          args=(-d "$DOMAIN" -o scan.json --sources "$SOURCES")
+          if [ -n "${SCOPE:-}" ]; then
+            printf '%s\n' "$SCOPE" > scope.txt
+            args+=(--scope scope.txt)
+          fi
+          if [ -n "${PORTS:-}" ]; then
+            args+=(-p "$PORTS")
+          else
+            args+=(-p "")
+          fi
+          if [ "$ENUM_ONLY" = "true" ]; then
+            args+=(--enum-only)
+          fi
+          if [ "$DIR_BRUTE" = "true" ] && [ "$ENUM_ONLY" != "true" ]; then
+            args+=(--dir-brute)
+          fi
+          if [ "$PARAMS" = "true" ] && [ "$ENUM_ONLY" != "true" ]; then
+            args+=(--params)
+          fi
+          if [ "$EXPOSED" = "true" ] && [ "$ENUM_ONLY" != "true" ]; then
+            args+=(--exposed)
+          fi
+          if [ "$CHECKS" = "true" ] && [ "$ENUM_ONLY" != "true" ]; then
+            args+=(--checks)
+          fi
+          if [ "$NUCLEI" = "true" ] && [ "$ENUM_ONLY" != "true" ]; then
+            args+=(--nuclei)
+          fi
+          if [ "$CTF" = "true" ] && [ "$ENUM_ONLY" != "true" ]; then
+            args+=(--ctf)
+          fi
+          if [ -n "${DELAY:-}" ] && [ "$DELAY" != "0" ]; then
+            args+=(--delay "$DELAY")
+          fi
+          if [ "$WAYBACK" = "true" ] && [ "$ENUM_ONLY" != "true" ]; then
+            args+=(--wayback)
+          fi
+          if [ "$JS" = "true" ] && [ "$ENUM_ONLY" != "true" ]; then
+            args+=(--js)
+          fi
+          if [ -n "${HEADER:-}" ]; then
+            args+=(-H "$HEADER")
+          fi
+          if [ -n "${COOKIE:-}" ]; then
+            args+=(--cookie "$COOKIE")
+          fi
+          if [ -n "${DEPTH:-}" ] && [ "$DEPTH" != "1" ]; then
+            args+=(--depth "$DEPTH")
+          fi
+          if [ -n "${SEED_URL:-}" ]; then
+            args+=(--seed-url "$SEED_URL")
+          fi
+          if [ "$TAKEOVER" = "true" ] && [ "$ENUM_ONLY" != "true" ]; then
+            args+=(--takeover)
+          fi
+          if [ "$GAU" = "true" ] && [ "$ENUM_ONLY" != "true" ]; then
+            args+=(--gau)
+          fi
+          if [ "$KATANA" = "true" ] && [ "$ENUM_ONLY" != "true" ]; then
+            args+=(--katana)
+          fi
+          if [ "$GF" = "true" ] && [ "$ENUM_ONLY" != "true" ]; then
+            args+=(--gf)
+          fi
+          if [ "$WATCH" = "true" ]; then
+            args+=(--watch --baseline "baseline/${DOMAIN}.json")
+          fi
+          echo "running: python3 reconkit.py ${args[*]}"
+          python3 reconkit.py "${args[@]}" 2>&1 | tee recon.log
+
+      - name: Add the scan output to the run summary
+        if: always()
+        env:
+          DOMAIN: ${{ inputs.domain }}
+          SCOPE: ${{ inputs.scope }}
+          SCOPE_SET: ${{ inputs.scope != '' }}
+          PORTS: ${{ inputs.ports }}
+          ENUM_ONLY: ${{ inputs.enum_only }}
+          DIR_BRUTE: ${{ inputs.dir_brute }}
+          PARAMS: ${{ inputs.params }}
+          EXPOSED: ${{ inputs.exposed }}
+          CHECKS: ${{ inputs.checks }}
+          NUCLEI: ${{ inputs.nuclei }}
+          CTF: ${{ inputs.ctf }}
+          DELAY: ${{ inputs.delay }}
+          WAYBACK: ${{ inputs.wayback }}
+          JS: ${{ inputs.js }}
+          HEADER_SET: ${{ inputs.header != '' }}
+          COOKIE_SET: ${{ inputs.cookie != '' }}
+          DEPTH: ${{ inputs.depth }}
+          SEED_URL: ${{ inputs.seed_url }}
+          TAKEOVER: ${{ inputs.takeover }}
+          WATCH: ${{ inputs.watch }}
+          SUBFINDER: ${{ inputs.subfinder }}
+          GAU: ${{ inputs.gau }}
+          KATANA: ${{ inputs.katana }}
+          GF: ${{ inputs.gf }}
+        run: |
+          {
+            echo "### reconkit scan"
+            echo
+            echo "domain \`${DOMAIN}\` | scope \`${SCOPE_SET}\` | ports \`${PORTS:-none}\` | enum_only \`${ENUM_ONLY}\` | dir_brute \`${DIR_BRUTE}\` | params \`${PARAMS}\` | exposed \`${EXPOSED}\` | checks \`${CHECKS}\` | nuclei \`${NUCLEI}\` | ctf \`${CTF}\` | wayback \`${WAYBACK}\` | js \`${JS}\` | header \`${HEADER_SET}\` | cookie \`${COOKIE_SET}\` | delay \`${DELAY:-0}\` | depth \`${DEPTH:-1}\` | seed_url \`${SEED_URL:-none}\` | takeover \`${TAKEOVER}\` | watch \`${WATCH}\` | subfinder \`${SUBFINDER}\` | gau \`${GAU}\` | katana \`${KATANA}\` | gf \`${GF}\`"
+            echo
+            if [ -n "${SCOPE:-}" ]; then
+              echo "scope: \`${SCOPE//$'\n'/, }\`"
+              if [ -f scan.json ] && command -v jq >/dev/null 2>&1; then
+                echo "in scope: \`$(jq -r '(.scope.in_scope // []) | length' scan.json)\` host(s); blocked: \`$(jq -r '(.scope.out_of_scope // []) | length' scan.json)\` host(s) - no request was sent to them"
+                jq -r '(.scope.out_of_scope // [])[:20][] | "- blocked: `\(.host)` - \(.reason)"' scan.json || true
+              else
+                echo "hosts outside the scope are listed under SCOPE in the output below and in the report"
+              fi
+            else
+              echo "scope: none - every host the scan turns up is scanned"
+            fi
+            echo
+            echo "reconkit: \`$(python3 reconkit.py --version 2>/dev/null || echo unknown)\`"
+            echo
+            echo "report: \`$(ls reconkit-report-*.html 2>/dev/null | head -1 || echo none)\`"
+            echo
+            echo '```'
+            cat recon.log 2>/dev/null || echo "no output captured"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the baseline
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reconkit-baseline
+          path: baseline
+          if-no-files-found: ignore
+
+      - name: Upload the JSON result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reconkit-json
+          path: scan.json
+          if-no-files-found: ignore
+
+      - name: Upload the HTML and markdown report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reconkit-report
+          path: |
+            reconkit-report-*.html
+            reconkit-report-*.md
+          if-no-files-found: ignore
