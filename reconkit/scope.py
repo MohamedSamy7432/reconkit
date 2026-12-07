@@ -1,7 +1,7 @@
 """reconkit.scope - decide whether a host is inside the program's scope.
 
-A scope file is a list of entries, one per line. `#` starts a comment, blank
-lines are ignored:
+A scope file is a list of entries, one per line, and a line may hold several
+entries separated by commas. `#` starts a comment, blank lines are ignored:
 
     example.com                 the exact host only - not its subdomains
     *.example.com               any subdomain of example.com, apex not included
@@ -68,12 +68,13 @@ def load_scope(path):
         lines = handle.read().splitlines()
     rules = []
     for number, line in enumerate(lines, 1):
-        try:
-            rule = parse_entry(line)
-        except ValueError as exc:
-            raise ValueError(f"{path}:{number}: {exc}") from None
-        if rule:
-            rules.append(rule)
+        for piece in line.split(","):
+            try:
+                rule = parse_entry(piece)
+            except ValueError as exc:
+                raise ValueError(f"{path}:{number}: {exc}") from None
+            if rule:
+                rules.append(rule)
     if not rules:
         raise ValueError(f"{path}: no scope entries - refusing to treat every host as out of scope")
     return rules

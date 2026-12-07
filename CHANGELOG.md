@@ -21,7 +21,13 @@ number for each feature set, a patch number for fixes.
   impact, remediation, references. It refuses to write anything when a section is
   missing, when severity is outside HackerOne's set, or when the proof of concept has no
   request or no response, and it says exactly what is missing. Flags override the file.
-- Tests: the scope matcher (wildcard, bare domain, full URL, port, IP, case), a run
+- A scope line may hold several entries separated by commas, and the scan workflow has a
+  `scope` input (comma or newline separated, empty means no filtering) that writes the
+  list to a file and passes `--scope` through. The run summary repeats the entries and
+  lists every blocked host with its reason, so a scan started from the Actions tab is
+  held to the same rule as a local one.
+- Tests: the scope matcher (wildcard, bare domain, full URL, port, IP, case, comma
+  separated line), the workflow wiring, a run
   where an out-of-scope host is never resolved or probed, the blocked host in both
   report formats, and the HackerOne draft (complete, refused, flags, broken file).
 - `pyproject.toml` now carries the version the tool reports; it still said 1.7.0 while

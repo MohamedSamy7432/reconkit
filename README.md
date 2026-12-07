@@ -86,6 +86,11 @@ A bare domain is not a wildcard. `example.com` allows `example.com` and blocks
 `www.example.com`; list both, or use `*.example.com` for the subdomains. That is the
 strict reading most programs use, and the one that keeps a scan out of trouble.
 
+The GitHub Actions workflow takes the same list in its `scope` input, comma or newline
+separated, and writes it to a file before the run, so a scan started from the Actions tab
+is held to the same rule. Leave the field empty and nothing is filtered, exactly as
+before. The run summary repeats the entries and lists every blocked host with its reason.
+
 ## HackerOne submission draft
 
 `reconkit h1` takes a finding you already confirmed by hand and writes the submission in
@@ -192,6 +197,7 @@ want, Run. The summary and the two report files are attached to the run.
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `domain` | `appsec-lab.vercel.app` | domain to scan |
+| `scope` | empty | hosts to scan, comma or newline separated (`example.com, *.example.com`); empty scans every host found |
 | `ports` | `80,443` | ports to test; empty skips the port scan |
 | `enum_only` | `false` | only enumerate |
 | `dir_brute` | `false` | common paths |

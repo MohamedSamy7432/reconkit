@@ -1,5 +1,6 @@
 """Scope guard: which hosts may be contacted, and which are only listed."""
 import json
+import pathlib
 import urllib.parse
 
 import pytest
@@ -79,6 +80,15 @@ def test_a_line_without_a_host_is_an_error(tmp_path):
         scope.load_scope(str(path))
 
 
+def test_one_line_can_hold_several_entries(tmp_path):
+    path = tmp_path / "scope.txt"
+    path.write_text("example.com, *.shop.example.com\n203.0.113.10\n", encoding="utf-8")
+    loaded = scope.load_scope(str(path))
+    assert [rule["host"] for rule in loaded] == ["example.com", "shop.example.com", "203.0.113.10"]
+    assert scope.match(loaded, "a.shop.example.com")[0] is True
+    assert scope.match(loaded, "www.example.com")[0] is False
+
+
 def test_filter_hosts_keeps_the_reason_for_each_block(rules):
     inside, outside = scope.filter_hosts(
         ["example.com", "www.example.com", "a.shop.example.com"], rules)
@@ -154,3 +164,13 @@ def test_a_scope_file_with_nothing_in_it_stops_the_run(tmp_path):
     scope_file.write_text("# empty\n", encoding="utf-8")
     code = main(["-f", str(hosts_file), "--scope", str(scope_file), "--no-report", "--quiet"])
     assert code == 1
+
+
+def test_the_scan_workflow_passes_a_scope_input_through():
+    """The Actions run has to reach the same guard, or a scan from the UI ignores it."""
+    workflow = (pathlib.Path(__file__).resolve().parents[1]
+                / ".github" / "workflows" / "recon.yml").read_text(encoding="utf-8")
+    assert "      scope:\n" in workflow
+    assert "SCOPE: ${{ inputs.scope }}" in workflow
+    assert "args+=(--scope scope.txt)" in workflow
+    assert r"scope \`${SCOPE_SET}\`" in workflow
