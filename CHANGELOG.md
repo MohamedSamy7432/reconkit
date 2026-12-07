@@ -20,6 +20,12 @@ number for each feature set, a patch number for fixes.
 - The scan workflow gains `depth`, `seed_url`, `takeover` and `watch` inputs, restores
   and saves the baseline with the Actions cache, and installs a pinned nuclei
   (`v3.11.1`) so the nuclei phase actually runs and says so in the run summary.
+- `--ctf` turns the nuclei phase on, so the workflow now installs nuclei when `ctf` is
+  ticked as well (it used to install only when `nuclei` itself was ticked), and the run
+  summary prints the reconkit version that actually ran.
+- The console names the phases that were left off (`takeover (--takeover)`,
+  `watch (--watch)`) instead of staying silent, so a run with them disabled cannot be
+  mistaken for an older build.
 
 ## 1.6 - 2026-12-06
 
