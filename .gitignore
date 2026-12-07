@@ -7,5 +7,6 @@ build/
 dist/
 reconkit-report-*.html
 reconkit-report-*.md
+reconkit-analysis-*.md
 scan.json
 recon.txt

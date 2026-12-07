@@ -9,6 +9,7 @@ from dataclasses import asdict
 
 from . import http, util, watch
 from .__init__ import DEFAULT_PORTS, VERSION
+from .analyze import build_shortlist, write_analysis
 from .checks import CHECK_MAX_PAIRS, CHECK_TIMEOUT, CRAWL_MAX_DEPTH, discover_urls, run_checks
 from .dirs import dir_brute, load_wordlist
 from .enum import enumerate_subdomains
@@ -108,6 +109,9 @@ def parse_args(argv):
                         help="cookie header to send with every request, e.g. 'session=...'")
     parser.add_argument("--no-report", action="store_true",
                         help="do not write the HTML and markdown report (written by default)")
+    parser.add_argument("--no-analysis", action="store_true",
+                        help="do not write the ranked shortlist of where to start (written by "
+                             "default)")
     parser.add_argument("--nuclei", action="store_true",
                         help="also run nuclei against the live hosts with its default templates")
     parser.add_argument("--nuclei-timeout", type=float, default=300,
@@ -432,11 +436,20 @@ def _run(argv=None):
         else:
             log("watch", f"{baseline_path}: first run saved as the baseline", args.quiet)
 
+    analysis = None
+    if not args.no_analysis:
+        analysis = build_shortlist(payload)
+        payload["analysis"] = analysis
+
     print_summary(domain, hosts, ports, time.time() - started, nuclei_result, dirs, params,
-                  exposed, checks, ranked, wayback, js, takeover, changes, scope_info)
+                  exposed, checks, ranked, wayback, js, takeover, changes, scope_info,
+                  analysis)
     if not args.no_report:
         payload["report"] = write_reports(payload)
         log("out", f"report written to {payload['report']['html']}", args.quiet)
+    if analysis is not None:
+        analysis["markdown"] = write_analysis(analysis)
+        log("out", f"shortlist written to {analysis['markdown']}", args.quiet)
     if args.json_out:
         with open(args.json_out, "w", encoding="utf-8") as handle:
             json.dump(payload, handle, indent=2)

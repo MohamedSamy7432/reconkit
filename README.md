@@ -8,7 +8,9 @@
 A small, honest recon CLI for **authorised** testing: subdomains, alive hosts, open ports,
 technology, common paths, parameters that change a response, exposed files, a set of
 read-only verification checks, historical URLs from the Wayback Machine, and a look at the
-site's own JavaScript. One command, standard library only, and a report you can hand over.
+site's own JavaScript. It ends by turning all of that into a ranked shortlist of where to
+start testing, so a scan finishes with somewhere to go instead of a list to stare at. One
+command, standard library only, and a report you can hand over.
 
 It is built for CTFs, bug bounty recon and lab work. It does not exploit anything, does
 not try credentials, and stops when a host asks it to. Two things keep it honest about
@@ -31,6 +33,7 @@ HackerOne draft command for the finding you confirmed by hand.
 | JavaScript | `--js` | endpoints and secret-shaped strings in the site's own scripts, masked |
 | Nuclei | `--nuclei` | nuclei findings if nuclei is installed, skipped cleanly if not |
 | CTF mode | `--ctf` | all of the above that makes sense on one target, ranked |
+| Analysis | always on | a ranked, per-host shortlist of where to start manual testing (`--no-analysis` to skip) |
 | Scope guard | `--scope` | hosts outside the program's scope are listed and never contacted |
 
 ## Install
@@ -185,6 +188,7 @@ Three options from 1.7 that are worth a minute:
 | `--verbose` | off | timestamp every step |
 | `--version` | - | print the version and exit |
 | `--no-report` | off | skip the HTML and markdown report |
+| `--no-analysis` | off | skip the ranked shortlist |
 
 ## Run it in the cloud (GitHub Actions)
 
@@ -243,6 +247,25 @@ and the findings it printed:
 ```
 
 Nothing is inferred: every row is something the server actually answered.
+
+and the run then ends with the shortlist, which is what he actually opens first:
+
+```
+ANALYSIS (22 of 22 lead(s) on 1 host(s))
+1. [verified] demo.testfire.net/?content  (119)  params: content
+   takes content
+2. [verified] demo.testfire.net/index.jsp?content  (119)  params: content
+   takes content
+3. [verified] demo.testfire.net/login.jsp  (109)
+   path looks like a sign-in, session or account endpoint
+4. [admin] demo.testfire.net/admin  (62)
+   path looks administrative or internal
+5. [path] demo.testfire.net/bank  (21)
+   HTTP 200
+```
+
+Each of those lines expands in `reconkit-analysis-*.md` with a `why` (what the scan saw) and
+a `try` (what to test first).
 
 ## Technology detection
 
@@ -429,18 +452,63 @@ GitHub Actions summary shows only whether they were set.
 
 ## Report files
 
-Every run writes two files next to where you ran it, unless `--no-report` is passed:
+Every run writes two files next to where you ran it, unless `--no-report` is passed, plus a
+third with the ranked shortlist unless `--no-analysis` is passed:
 
 ```
 reconkit-report-appsec-lab.vercel.app-20261206-0432.html
 reconkit-report-appsec-lab.vercel.app-20261206-0432.md
+reconkit-analysis-appsec-lab.vercel.app-20261206-0432.md
 ```
 
 The HTML file is self-contained (inline CSS, no external assets) and holds the target, the
 date, the hosts with their technology, open ports, directories, parameters, exposed files
 and nuclei findings. The markdown file has the same content as tables. In GitHub Actions
 both are attached to the run as the `reconkit-report` artifact, and the run summary prints
-the file name.
+the file name. The shortlist is attached as the `reconkit-analysis` artifact and its first
+120 lines are printed in the run summary under "ranked shortlist".
+
+## The ranked shortlist
+
+A scan ends with hosts, paths, parameters and historical URLs, and the honest question is
+always the same: which one do I open first. So every run also writes
+`reconkit-analysis-<target>-<stamp>.md`. It is built only from what the scan already
+collected - it sends no extra requests - and it groups those findings by host, drops the
+duplicates (the same endpoint seen by the directory scan, the parameter scan and Wayback is
+one lead) and ranks them by how much manual testing they are worth.
+
+Each lead carries a kind, what the scan saw (`why`) and what to try first (`try`):
+
+| Kind | What it is |
+| --- | --- |
+| `verified` | a finding the checks phase confirmed (SQLi, XSS, LFI, open redirect, login form) |
+| `takeover` | a subdomain whose service answers as unclaimed |
+| `exposed-file` | `.git/HEAD`, `.env`, a backup - confirmed by content |
+| `secret` | a secret-shaped string in the site's own JavaScript, masked |
+| `nuclei` | a nuclei template hit |
+| `admin` | admin, internal, debug, config or console-looking paths |
+| `api` | `/api/`, `/v1/`, `/graphql`, swagger, `.well-known` documents |
+| `upload` | upload, import, export, download, backup |
+| `auth` | sign-in, session, account, password reset |
+| `redirect` | answers a redirect, or carries `next=`, `url=` or `redirect_uri=` |
+| `parameter` | an endpoint that takes a parameter whose value changed the response |
+| `status` | 401/403/405/500 on a path that is plainly there |
+| `path` | anything else that answered |
+
+The score is the kind's weight plus what makes that endpoint sharper: more parameters, a
+401/403 (the path exists and is guarded), a 500, an answer the scan watched happen in this
+run. A URL that only came from Wayback or gau scores lower, because it may be long dead, and
+a `/.well-known` discovery document is pushed to the bottom: the site publishes those on
+purpose.
+
+The file starts with `## At a glance` (how many leads of each kind), then `## Start here`
+(the ten best across all hosts), then one section per host, best host first. A host keeps at
+most 25 leads and the file at most 150, so the tail cannot bury the top. The console prints
+the same top eight under `ANALYSIS`, and the JSON result carries the whole thing under
+`analysis`.
+
+The scope guard still decides what may be touched: the analysis only re-reads hosts the scan
+was allowed to contact, so a blocked host never appears in the shortlist.
 
 ## JSON output
 
@@ -475,6 +543,18 @@ the file name.
   "ranked": [{"kind": "flag", "weight": 0, "label": "...", "detail": "..."}],
   "report": {"html": "reconkit-report-appsec-lab.vercel.app-20261206-0432.html",
              "markdown": "reconkit-report-appsec-lab.vercel.app-20261206-0432.md"},
+  "analysis": {
+    "total": 22, "shown": 22,
+    "counts": {"verified": 3, "admin": 1, "path": 6},
+    "leads": [
+      {"kind": "verified", "host": "demo.testfire.net", "path": "/",
+       "url": "http://demo.testfire.net/?content", "status": 0, "params": ["content"],
+       "score": 119, "why": ["takes content", "verified xss: ..."],
+       "try": "a finding the scan verified - confirm it by hand, then write it up",
+       "sources": ["checks", "params"]}
+    ],
+    "markdown": "reconkit-analysis-demo.testfire.net-20261206-0432.md"
+  },
   "nuclei": {
     "ran": true,
     "installed": true,

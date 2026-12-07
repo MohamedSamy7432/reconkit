@@ -39,6 +39,7 @@ def test_plain_scan_runs_against_the_local_fixture(server, tmp_path):
         "--timeout", "3",
         "-t", "2",
         "--no-report",
+        "--no-analysis",
         "--quiet",
     ])
 
@@ -121,3 +122,63 @@ def test_ctf_run_with_a_seed_url_and_a_finding_writes_a_report(server, tmp_path,
     markdown = (tmp_path / report["markdown"]).read_text(encoding="utf-8")
     assert "xss" in markdown.lower()
     assert "/search" in markdown
+
+
+def test_scan_writes_the_ranked_shortlist(server, tmp_path, monkeypatch):
+    """The analysis runs on the scan's own output and lands next to the report."""
+    parsed = urllib.parse.urlsplit(server)
+    hosts_file = tmp_path / "hosts.txt"
+    hosts_file.write_text(f"127.0.0.1:{parsed.port}\n", encoding="utf-8")
+    out = tmp_path / "scan.json"
+    monkeypatch.chdir(tmp_path)
+
+    code = main([
+        "-f", str(hosts_file),
+        "-p", "",
+        "-o", str(out),
+        "--timeout", "3",
+        "-t", "2",
+        "--checks",
+        "--exposed",
+        "--js",
+        "--quiet",
+    ])
+
+    assert code == 0
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    analysis = payload["analysis"]
+    assert analysis["total"] >= 1
+    kinds = [lead["kind"] for lead in analysis["leads"]]
+    # the fixture serves a .env and an API key in app.js, so both must rank
+    assert "exposed-file" in kinds, kinds
+    assert "secret" in kinds, kinds
+    path = tmp_path / analysis["markdown"]
+    assert path.is_file()
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith("# reconkit analysis")
+    assert "## Start here" in text
+    assert f"127.0.0.1:{parsed.port}" in text
+
+
+def test_no_analysis_skips_the_shortlist(server, tmp_path, monkeypatch):
+    parsed = urllib.parse.urlsplit(server)
+    hosts_file = tmp_path / "hosts.txt"
+    hosts_file.write_text(f"127.0.0.1:{parsed.port}\n", encoding="utf-8")
+    out = tmp_path / "scan.json"
+    monkeypatch.chdir(tmp_path)
+
+    code = main([
+        "-f", str(hosts_file),
+        "-p", "",
+        "-o", str(out),
+        "--timeout", "3",
+        "-t", "2",
+        "--no-analysis",
+        "--no-report",
+        "--quiet",
+    ])
+
+    assert code == 0
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert "analysis" not in payload
+    assert not list(tmp_path.glob("reconkit-analysis-*.md"))

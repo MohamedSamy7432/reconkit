@@ -217,6 +217,9 @@ listed here; nothing is inferred. Use it only on systems you own or are authoris
           f"- Open ports: {sum(len(h['ports']) for h in hosts)}",
           f"- Directories: {len(dirs)} | Parameters: {len(params)} | Exposed files: {len(exposed)} | Findings: {len(checks)}",
           f"- Nuclei: {nuclei_line}", ""]
+    if payload.get("analysis"):
+        md += [f"- Ranked shortlist: {payload['analysis'].get('markdown') or 'see the analysis file'}",
+               ""]
     if changes:
         md += ["## Changes since the last run", ""]
         md += [f"- {line}" for line in _changes_lines(changes)]
@@ -276,7 +279,7 @@ listed here; nothing is inferred. Use it only on systems you own or are authoris
 
 def print_summary(domain, hosts, ports, elapsed, nuclei=None, dirs=None, params=None,
                   exposed=None, checks=None, ranked=None, wayback=None, js=None,
-                  takeover=None, changes=None, scope=None):
+                  takeover=None, changes=None, scope=None, analysis=None):
     width = max([len(h.name) for h in hosts] + [12])
     tech_width = 28
     print()
@@ -360,6 +363,16 @@ def print_summary(domain, hosts, ports, elapsed, nuclei=None, dirs=None, params=
                 print(f"   {row['detail']}")
         else:
             print("nothing stood out")
+
+    if analysis is not None:
+        from .analyze import summary_lines
+
+        print()
+        print(f"ANALYSIS ({analysis['shown']} of {analysis['total']} lead(s) on "
+              f"{len(analysis['hosts'])} host(s))")
+        print("-" * min(100, width + 46))
+        for line in summary_lines(analysis):
+            print(line)
 
     if wayback is not None:
         print()

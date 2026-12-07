@@ -122,7 +122,7 @@ def test_out_of_scope_hosts_are_never_resolved_or_probed(tmp_path, monkeypatch):
     out = tmp_path / "scan.json"
 
     code = main(["-f", str(hosts_file), "--scope", str(scope_file), "-o", str(out),
-                 "--no-report", "--quiet", "-p", "80"])
+                 "--no-report", "--no-analysis", "--quiet", "-p", "80"])
 
     assert code == 0
     assert seen["resolve"] == ["in.example.com"]
@@ -174,3 +174,26 @@ def test_the_scan_workflow_passes_a_scope_input_through():
     assert "SCOPE: ${{ inputs.scope }}" in workflow
     assert "args+=(--scope scope.txt)" in workflow
     assert r"scope \`${SCOPE_SET}\`" in workflow
+
+
+def test_the_shortlist_never_names_a_blocked_host(server, tmp_path, monkeypatch):
+    """The analysis is a new stage, so it has to obey the same scope guard."""
+    monkeypatch.setattr("reconkit.cli.load_wordlist", lambda *a, **k: ["/admin", "/.env"])
+    parsed = urllib.parse.urlsplit(server)
+    hosts_file = tmp_path / "hosts.txt"
+    hosts_file.write_text(f"127.0.0.1:{parsed.port}\nlocalhost:{parsed.port}\n", encoding="utf-8")
+    scope_file = tmp_path / "scope.txt"
+    scope_file.write_text("127.0.0.1\n", encoding="utf-8")
+    out = tmp_path / "scan.json"
+    monkeypatch.chdir(tmp_path)
+
+    code = main(["-f", str(hosts_file), "--scope", str(scope_file), "-o", str(out),
+                 "--timeout", "3", "-t", "2", "-p", "", "--dir-brute", "--quiet"])
+
+    assert code == 0
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    analysis = payload["analysis"]
+    assert analysis["total"] >= 1
+    assert all(lead["host"] == f"127.0.0.1:{parsed.port}" for lead in analysis["leads"])
+    text = (tmp_path / analysis["markdown"]).read_text(encoding="utf-8")
+    assert "localhost" not in text

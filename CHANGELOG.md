@@ -3,6 +3,32 @@
 All notable changes to reconkit. The tool follows a simple version scheme: a minor
 number for each feature set, a patch number for fixes.
 
+## 2.0 - 2026-12-08
+
+- A ranked shortlist. Every run now also writes
+  `reconkit-analysis-<target>-<stamp>.md` next to the report: the scan's own findings grouped
+  by host, deduplicated across sources (the same endpoint seen by the directory scan, the
+  parameter scan and Wayback is one lead) and ranked by how much manual testing they are
+  worth. A lead is one of thirteen kinds - verified finding, takeover, exposed file, secret,
+  nuclei hit, admin path, API path, upload, auth, redirect, parameter, interesting status,
+  plain path - and each one carries a `why` (what the scan saw) and a `try` (what to test
+  first). The score adds the kind's weight to what sharpens an endpoint: more parameters, a
+  401/403, a 500, an answer the scan watched happen. Historical-only URLs score lower, and
+  `/.well-known` documents are pushed to the bottom.
+- The file is laid out for reading: `## At a glance` counts by kind, `## Start here` for the
+  ten best across hosts, then one section per host, best first. At most 25 leads per host and
+  150 in the file. The console prints the top eight under `ANALYSIS` and the JSON result
+  carries the whole shortlist under `analysis`. `--no-analysis` turns it off.
+- The scope guard still owns what may be touched: the analysis only re-reads hosts the scan
+  was allowed to contact, so a host that was blocked never appears in the shortlist. A test
+  runs a scan with a blocked host and asserts the file never names it.
+- The scan workflow gained two steps on the same output: the shortlist's first 120 lines go
+  into the run summary and the whole file is attached as the `reconkit-analysis` artifact.
+  No new inputs, no new dependencies, and the existing steps are unchanged.
+- Tests: the kinds and the ranking, deduplication across three sources, the per-host cap, the
+  empty scan, the markdown shape, the file write, and the CLI wiring end to end against the
+  local fixture (with and without `--no-analysis`).
+
 ## 1.9 - 2026-12-07
 
 - `--scope FILE`: a scope guard. The file lists what the program covers - bare domains,
