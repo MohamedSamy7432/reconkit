@@ -15,6 +15,11 @@ number for each feature set, a patch number for fixes.
   first). The score adds the kind's weight to what sharpens an endpoint: more parameters, a
   401/403, a 500, an answer the scan watched happen. Historical-only URLs score lower, and
   `/.well-known` documents are pushed to the bottom.
+- A server that answers the same HTTP 200 and the same body size for path after path (a soft
+  404, a Spring error page, a CMS catch-all) no longer fills the shortlist: those paths are
+  collapsed into one lead that says how many others answered the same way, and scores lower.
+  Found on the first real run, where `/admin/1`, `/admin/backup`, `/admin/config` and 24 more
+  were all the same 8.2 kB page.
 - The file is laid out for reading: `## At a glance` counts by kind, `## Start here` for the
   ten best across hosts, then one section per host, best first. At most 25 leads per host and
   150 in the file. The console prints the top eight under `ANALYSIS` and the JSON result

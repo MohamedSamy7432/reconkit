@@ -4,6 +4,8 @@ import re
 import time
 import urllib.parse
 
+from .util import human_size
+
 TOP_OVERALL = 10        # leads repeated at the top of the file, across every host
 MAX_LEADS = 150         # leads the shortlist keeps in total
 MAX_PER_HOST = 25       # leads kept for a single host
@@ -166,18 +168,21 @@ def build_shortlist(payload):
     rows = {}
 
     def add(host, path, url="", status=0, redirect="", params=(), source="", why=(),
-            kind="", bonus=0, label=""):
+            kind="", bonus=0, label="", size=0):
         if not host:
             return
         path = path or "/"
         row = rows.setdefault((host, path), {
             "host": host, "path": path, "url": "", "status": 0, "redirect": "",
             "params": set(), "sources": set(), "why": [], "kind": "", "bonus": 0, "label": "",
+            "size": 0,
         })
         if url and not row["url"]:
             row["url"] = url
         if status and not row["status"]:
             row["status"] = status
+        if size and not row["size"]:
+            row["size"] = size
         if redirect and not row["redirect"]:
             row["redirect"] = redirect
         if kind and not row["kind"]:
@@ -226,7 +231,7 @@ def build_shortlist(payload):
 
     for row in payload.get("dirs") or []:
         add(row.get("host") or "", row.get("path") or "/", status=row.get("status") or 0,
-            redirect=row.get("redirect") or "", source="dirs")
+            redirect=row.get("redirect") or "", source="dirs", size=row.get("size") or 0)
 
     for row in payload.get("params") or []:
         url = row.get("url") or ""
@@ -298,6 +303,7 @@ def build_shortlist(payload):
             "url": url,
             "label": row["label"] or url,
             "status": row["status"],
+            "size": row["size"],
             "params": sorted(params),
             "score": _score(kind, params, row["status"], row["redirect"], row["sources"])
                      + row["bonus"],
@@ -306,6 +312,7 @@ def build_shortlist(payload):
             "sources": sorted(row["sources"]),
         })
 
+    leads = _collapse_catch_all(leads)
     leads.sort(key=lambda lead: (-lead["score"], lead["host"], lead["path"]))
     counts = {}
     for lead in leads:
@@ -343,6 +350,35 @@ def build_shortlist(payload):
             "checks": len(payload.get("checks") or []),
         },
     }
+
+def _collapse_catch_all(leads):
+    """One page answering under many paths is one lead, not twenty-seven.
+
+    A server that sends the same status and the same body size for path after path is
+    telling you it answers everything (a soft 404, a Spring error page, a CMS catch-all).
+    Those paths are kept as a single lead that says so, so the shortlist is not filled
+    with the same page under different names.
+    """
+    buckets = {}
+    for lead in leads:
+        if lead["status"] == 200 and lead["size"]:
+            buckets.setdefault((lead["host"], lead["size"]), []).append(lead)
+    dropped = set()
+    for group in buckets.values():
+        if len(group) < 3:
+            continue
+        group.sort(key=lambda lead: (-lead["score"], lead["path"]))
+        keep = group[0]
+        others = len(group) - 1
+        keep["score"] = max(1, keep["score"] - 10)
+        keep["catch_all"] = others
+        keep["why"].append(
+            f"{others} other path(s) on this host answered the same HTTP 200 and the same "
+            f"{human_size(keep['size'])} - the server probably answers every path, so open one "
+            "and move on")
+        for lead in group[1:]:
+            dropped.add(id(lead))
+    return [lead for lead in leads if id(lead) not in dropped]
 
 def _lead_lines(lead, index):
     bits = []

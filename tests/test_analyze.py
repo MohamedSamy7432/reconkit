@@ -130,7 +130,7 @@ def test_one_host_cannot_fill_the_whole_file():
     payload = {"target": "big.test",
                "hosts": [{"name": "big.test", "status": 200, "scheme": "https"}],
                "dirs": [{"host": "big.test", "path": f"/page{index}", "status": 200,
-                         "size": 10, "redirect": ""} for index in range(40)]}
+                         "size": 10 + index, "redirect": ""} for index in range(40)]}
     shortlist = analyze.build_shortlist(payload)
     assert shortlist["total"] == 40
     assert shortlist["shown"] == analyze.MAX_PER_HOST
@@ -155,3 +155,17 @@ def test_summary_lines_stay_short():
     assert len(lines) <= 7
     assert lines[0].startswith("1. [verified]")
     assert any("more in the file" in line for line in lines)
+
+
+def test_a_catch_all_server_is_one_lead_not_forty():
+    """A soft 404 answers every path with the same page; that is one lead, not forty."""
+    payload = {"target": "soft.test",
+               "hosts": [{"name": "soft.test", "status": 200, "scheme": "https"}],
+               "dirs": [{"host": "soft.test", "path": f"/admin/{name}", "status": 200,
+                         "size": 8192, "redirect": ""}
+                        for name in ("1", "backup", "config", "db", "logs", "old")]}
+    shortlist = analyze.build_shortlist(payload)
+    assert shortlist["total"] == 1, [(row["path"], row["score"]) for row in shortlist["leads"]]
+    lead = shortlist["leads"][0]
+    assert lead["catch_all"] == 5
+    assert any("answered the same HTTP 200" in reason for reason in lead["why"])
