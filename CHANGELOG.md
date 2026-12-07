@@ -13,6 +13,15 @@ number for each feature set, a patch number for fixes.
 - `certspotter` and `otx` can also be named directly in `--sources`.
 - Tests cover the fallback chain: crt.sh down, Cert Spotter down, and the case where crt.sh
   answers so the fallbacks are never called.
+- Four optional external tools, each with its own workflow checkbox, off by default so a
+  light run stays light, installed on demand in the workflow, and skipped cleanly when the
+  install fails: `subfinder` (30+ passive sources feeding the host list, via
+  `--sources ...,subfinder`), `gau` (`--gau`, historical URLs from Wayback and Common
+  Crawl, added to the probe list the way `--wayback` is), `katana` (`--katana`, crawls the
+  live hosts and adds what it finds) and `gf` (`--gf`, keeps only the collected URLs that
+  match a pattern: ssrf, redirect, sqli, xss, lfi, rce, idor, debug_logic).
+- Tests cover each of the three new wrappers: parsed output, a missing binary, and a
+  failing binary.
 
 ## 1.7 - 2026-12-07
 
