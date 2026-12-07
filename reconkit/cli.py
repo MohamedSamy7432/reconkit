@@ -305,6 +305,14 @@ def _run(argv=None):
         step += 1
         log(f"{step}/{total_steps}", f"nuclei ....... {note}", args.quiet)
 
+    off = []
+    if not args.takeover:
+        off.append("takeover (--takeover)")
+    if not args.watch:
+        off.append("watch (--watch)")
+    if off and not args.enum_only:
+        log("off", "not run ...... " + ", ".join(off), args.quiet)
+
     ranked = rank_results(exposed, checks, dirs, params, takeover) if args.ctf else []
 
     payload = {
