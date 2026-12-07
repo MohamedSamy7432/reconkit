@@ -3,6 +3,17 @@
 All notable changes to reconkit. The tool follows a simple version scheme: a minor
 number for each feature set, a patch number for fixes.
 
+## 1.8 - 2026-12-07
+
+- Subdomain enumeration no longer dies when crt.sh is unavailable. `crt` now falls back to
+  Cert Spotter (`api.certspotter.com`) and then AlienVault OTX passive DNS, both free and
+  keyless, and stops at the first one that returns names. This matters most on a domain
+  with wildcard DNS, where the brute-force pass is skipped and a crt.sh outage used to
+  leave the base domain as the only host.
+- `certspotter` and `otx` can also be named directly in `--sources`.
+- Tests cover the fallback chain: crt.sh down, Cert Spotter down, and the case where crt.sh
+  answers so the fallbacks are never called.
+
 ## 1.7 - 2026-12-07
 
 - `--depth N` (default `1`, max `3`): how many link hops to follow from the starting
