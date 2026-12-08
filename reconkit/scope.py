@@ -14,6 +14,13 @@ The rule is deliberately strict: a host is in scope only when an entry covers
 it, and a bare domain is not a wildcard. Listing example.com does not allow
 www.example.com, because that is the reading most bug bounty programs use and
 the one that keeps a scan from wandering out of bounds.
+
+A scope file does two jobs. It is the allow list the guard checks, and it is also a list
+of targets: an entry that names one host - a bare host, a host with a port, an IP or a
+full URL - is a host to scan in its own right. A program can list staging hosts on a
+different registrable domain from the one a scan started at, and enumerating that domain
+would never turn them up, so the entry has to bring them in. A wildcard or `*` names no
+single host and stays a filter.
 """
 import urllib.parse
 
@@ -68,6 +75,7 @@ def load_scope(path):
         lines = handle.read().splitlines()
     rules = []
     for number, line in enumerate(lines, 1):
+        line = line.split("#", 1)[0]        # a comma inside a comment names no host
         for piece in line.split(","):
             try:
                 rule = parse_entry(piece)
@@ -113,3 +121,18 @@ def filter_hosts(names, rules):
         else:
             outside.append({"host": name, "reason": reason})
     return inside, outside
+
+
+def scan_targets(rules):
+    """The hosts the scope file names outright: each one is a target, not only a rule.
+
+    A wildcard or `*` covers many hosts but names none of them, so it stays a filter. A
+    bare host, a host with a port, an IP or a full URL names exactly one host, and a
+    program that lists it means "test this one" - even when it sits on another
+    registrable domain and enumeration never finds it.
+    """
+    hosts = []
+    for rule in rules:
+        if rule["kind"] in ("host", "url") and rule["host"] not in hosts:
+            hosts.append(rule["host"])
+    return hosts

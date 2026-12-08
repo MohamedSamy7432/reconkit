@@ -85,6 +85,15 @@ in the console under `SCOPE` and in the report under "Out of scope - never conta
 each with the reason it was blocked. The rules themselves are printed too, so a host that
 was skipped is never a mystery.
 
+An entry that names one host - a bare host, a host with a port, an IP or a full URL - is
+also a target. The run scans it even when enumerating the domain you started from never
+turned it up, which is what happens when a program lists its staging hosts on another
+registrable domain: start from `ynab.com`, list `staging-app.bany.dev` and
+`staging-api.bany.dev`, and both are scanned. The console says how many hosts came from
+the file and how many from enumeration, and the report lists the ones the file named. A
+wildcard or `*` names no single host, so it stays a filter, and with `--hosts-file` the
+list you wrote is the list to scan, so nothing is added to it.
+
 A bare domain is not a wildcard. `example.com` allows `example.com` and blocks
 `www.example.com`; list both, or use `*.example.com` for the subdomains. That is the
 strict reading most programs use, and the one that keeps a scan out of trouble.
@@ -155,7 +164,7 @@ Three options from 1.7 that are worth a minute:
 | --- | --- | --- |
 | `-d, --domain` | - | domain to start from |
 | `-f, --hosts-file` | - | file with one host per line; skips enumeration |
-| `--scope` | - | scope file; hosts it does not cover are listed in the report and never contacted |
+| `--scope` | - | scope file; hosts it does not cover are listed in the report and never contacted, and an entry that names a host is also a scan target |
 | `--sources` | `crt,brute` | comma list: `crt`, `brute`, `subfinder`, `hackertarget`, `certspotter`, `otx`; `crt` falls back to Cert Spotter and OTX when crt.sh is down |
 | `--gau` | off | pull historical URLs with gau (Wayback + Common Crawl) and probe them |
 | `--katana` | off | crawl the live hosts with katana and probe what it finds |
@@ -201,7 +210,7 @@ want, Run. The summary and the two report files are attached to the run.
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `domain` | `appsec-lab.vercel.app` | domain to scan |
-| `scope` | empty | hosts to scan, comma or newline separated (`example.com, *.example.com`); empty scans every host found |
+| `scope` | empty | hosts to scan, comma or newline separated (`example.com, *.example.com`); an entry that names a host is scanned even when enumeration does not find it; empty scans every host found |
 | `ports` | `80,443` | ports to test; empty skips the port scan |
 | `enum_only` | `false` | only enumerate |
 | `dir_brute` | `false` | common paths |
@@ -500,6 +509,15 @@ The score is the kind's weight plus what makes that endpoint sharper: more param
 run. A URL that only came from Wayback or gau scores lower, because it may be long dead, and
 a `/.well-known` discovery document is pushed to the bottom: the site publishes those on
 purpose.
+
+Paths that answer alike are one lead. When a host sends the same status and the same body
+size for path after path - a soft 404, a Spring error page, a CMS catch-all, or an edge
+that guards every path with the same 401 - those paths collapse into a single lead that
+says how many others answered the same way. The status does not have to be 200: an
+identical 401 and an identical login page are the same problem. A group of identical
+guarded answers becomes a `status` lead, because the status says nothing about the path
+that carried it. A path that answers a redirect to the site's sign-in page is an `auth`
+lead rather than an `admin` one: the path is real and it sits behind authentication.
 
 The file starts with `## At a glance` (how many leads of each kind), then `## Start here`
 (the ten best across all hosts), then one section per host, best host first. A host keeps at

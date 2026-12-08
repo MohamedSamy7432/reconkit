@@ -3,6 +3,37 @@
 All notable changes to reconkit. The tool follows a simple version scheme: a minor
 number for each feature set, a patch number for fixes.
 
+## 2.1 - 2026-12-08
+
+Two defects a real run on a bug bounty target exposed.
+
+- A scope entry is now also a scan target. Before, the scope file only filtered the hosts
+  enumeration turned up from the domain you typed, so a program that lists its staging
+  hosts on another registrable domain (`staging-app.bany.dev` and `staging-api.bany.dev`
+  while the run started at `ynab.com`) had those hosts listed as in scope and never
+  scanned. An entry that names one host - a bare host, a host with a port, an IP or a full
+  URL - is now added to the host list, ahead of the enumerated ones so `--limit` cannot
+  drop it. A wildcard or `*` names no single host and stays a filter, and `--hosts-file`
+  still scans exactly the list you wrote. The console says how many hosts came from the
+  file and how many from enumeration, and the report lists the ones the file named. The
+  guard's promise is unchanged: nothing outside the scope list is ever contacted, and a
+  test asserts that a host nothing covers is still neither resolved nor probed.
+- The analysis no longer scores noise as leads. Identical answers are collapsed whatever
+  the status is, not only on 200: on that target every path on `staging-api.bany.dev`
+  returned the same 68-byte 401 and every `/admin.*` variant on the app returned the same
+  38.2 kB login page, and 671 collected paths became 656 leads of which about four were
+  real. Those groups now collapse into one lead each, and a group of identical guarded
+  answers (401/403/405/429) becomes a `status` lead that says the host guards every path
+  alike. A path that answers a redirect to the site's sign-in page is an `auth` lead
+  instead of an `admin` one. `/users/sign_up`-style paths spelled with an underscore are
+  read as auth pages rather than plain paths.
+- A comma inside a comment line in a scope file no longer parses as a host: comments are
+  stripped before a line is split on commas, so a comment can never become a scan target.
+- Tests: the named-host target (added, not duplicated, never outside the scope), the
+  report section for named hosts, the collapse on a non-200 status, the guarded group
+  demotion, the sign-in redirect as an auth lead, and that rows without a body size are
+  never collapsed.
+
 ## 2.0 - 2026-12-08
 
 - A ranked shortlist. Every run now also writes

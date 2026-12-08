@@ -169,3 +169,70 @@ def test_a_catch_all_server_is_one_lead_not_forty():
     lead = shortlist["leads"][0]
     assert lead["catch_all"] == 5
     assert any("answered the same HTTP 200" in reason for reason in lead["why"])
+
+
+def test_identical_guarded_answers_collapse_to_one_lead():
+    """A host answering every path with the same 68-byte 401 is one lead, not five."""
+    payload = {"target": "api.example.test",
+               "hosts": [{"name": "api.example.test", "status": 200, "scheme": "https"}],
+               "dirs": [{"host": "api.example.test", "path": path, "status": 401,
+                         "size": 68, "redirect": ""}
+                        for path in ("/v1/budgets", "/v1/accounts", "/admin", "/.env.local",
+                                     "/actuator/health")]}
+    shortlist = analyze.build_shortlist(payload)
+    assert shortlist["total"] == 1, [(row["path"], row["status"]) for row in shortlist["leads"]]
+    lead = shortlist["leads"][0]
+    assert lead["catch_all"] == 4
+    assert lead["kind"] == "status"
+    assert any("guards every path alike" in reason for reason in lead["why"])
+
+
+def test_identical_login_pages_collapse_and_keep_the_admin_lead():
+    """The real run: /admin.* all served the same 38.2 kB login page."""
+    payload = {"target": "app.example.test",
+               "hosts": [{"name": "app.example.test", "status": 200, "scheme": "https"}],
+               "dirs": [{"host": "app.example.test", "path": path, "status": 200,
+                         "size": 39120, "redirect": ""}
+                        for path in ("/admin", "/admin/", "/admin.php", "/admin/backup",
+                                     "/admin/config")] +
+                       [{"host": "app.example.test", "path": "/users/sign_up", "status": 200,
+                         "size": 2100, "redirect": ""}]}
+    shortlist = analyze.build_shortlist(payload)
+    assert shortlist["total"] == 2, [(row["path"], row["kind"]) for row in shortlist["leads"]]
+    admin = _lead(shortlist, "/admin", host="app.example.test")
+    assert admin["kind"] == "admin"
+    assert admin["catch_all"] == 4
+    assert any("answers every path alike" in reason for reason in admin["why"])
+    assert _lead(shortlist, "/users/sign_up", host="app.example.test")["kind"] == "auth"
+
+
+def test_a_redirect_to_the_sign_in_page_is_an_auth_lead():
+    payload = {"target": "app.example.test",
+               "hosts": [{"name": "app.example.test", "status": 200, "scheme": "https"}],
+               "dirs": [{"host": "app.example.test", "path": "/admin", "status": 302,
+                         "size": 0, "redirect": "/users/sign_in"}]}
+    lead = _lead(analyze.build_shortlist(payload), "/admin", host="app.example.test")
+    assert lead["kind"] == "auth", lead
+    assert any("sign-in page" in reason for reason in lead["why"])
+    assert not any("administrative" in reason for reason in lead["why"])
+
+
+def test_paths_with_different_statuses_do_not_collapse_together():
+    payload = {"target": "mixed.test",
+               "hosts": [{"name": "mixed.test", "status": 200, "scheme": "https"}],
+               "dirs": [{"host": "mixed.test", "path": path, "status": status, "size": 68,
+                         "redirect": ""}
+                        for path, status in (("/a", 401), ("/b", 403), ("/c", 500))]}
+    shortlist = analyze.build_shortlist(payload)
+    assert shortlist["total"] == 3, [(row["path"], row["status"]) for row in shortlist["leads"]]
+
+
+def test_a_row_without_a_size_is_never_collapsed():
+    """Redirects carry no body size; collapsing them would hide the interesting one."""
+    payload = {"target": "redir.test",
+               "hosts": [{"name": "redir.test", "status": 200, "scheme": "https"}],
+               "dirs": [{"host": "redir.test", "path": path, "status": 302, "size": 0,
+                         "redirect": "/home"}
+                        for path in ("/a", "/b", "/c", "/d")]}
+    shortlist = analyze.build_shortlist(payload)
+    assert shortlist["total"] == 4

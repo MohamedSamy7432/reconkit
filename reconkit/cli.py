@@ -23,7 +23,7 @@ from .params import PARAM_MAX_URLS, PARAM_NAMES, param_scan
 from .ports import scan_ports
 from .probe import Host, http_probe, resolve
 from .report import print_summary, rank_results, write_reports
-from .scope import describe, filter_hosts, load_scope
+from .scope import describe, filter_hosts, load_scope, scan_targets
 from .takeover import check_takeover
 from .util import log
 from .wayback import WAYBACK_PROBE, wayback_urls
@@ -42,7 +42,9 @@ def parse_args(argv):
     target.add_argument("-f", "--hosts-file", help="file with one host per line; skips enumeration")
     parser.add_argument("--scope", metavar="FILE",
                         help="scope file: hosts inside it are enumerated, probed and scanned, "
-                             "hosts outside it are listed in the report and never contacted "
+                             "hosts outside it are listed in the report and never contacted. "
+                             "An entry that names a host is also a target to scan, even when it "
+                             "is on another domain and enumeration never finds it "
                              "(one entry per line: example.com, *.example.com, a full URL or a host)")
     parser.add_argument("--sources", default="crt,brute",
                         help="comma list: crt, brute, subfinder, hackertarget, certspotter, otx "
@@ -187,16 +189,29 @@ def _run(argv=None):
             print(f"[!] {exc}", file=sys.stderr)
             return 1
         inside, outside = filter_hosts(names, rules)
+        # An entry that names a host is a target in its own right, not only a rule that
+        # allows one: a program can list staging hosts on another registrable domain, and
+        # enumerating the domain the run started from would never turn them up.
+        # Only a run that enumerates from a domain pulls these in: with --hosts-file the
+        # list the caller wrote is the list to scan.
+        named = ([host for host in scan_targets(rules) if host not in inside]
+                 if args.domain else [])
         scope_info = {
             "file": args.scope,
             "rules": [describe(rule) for rule in rules],
-            "in_scope": inside,
+            "in_scope": named + inside,
             "out_of_scope": outside,
+            "named_targets": named,
         }
         log(f"1/{total_steps}",
-            f"scope ........ {len(inside)} of {len(names)} host(s) in scope, {len(outside)} "
-            f"blocked and never contacted", args.quiet)
-        names = inside
+            f"scope ........ {len(inside) + len(named)} host(s) in scope "
+            f"({len(named)} named in the file, {len(inside)} from enumeration), "
+            f"{len(outside)} blocked and never contacted", args.quiet)
+        if named:
+            log(f"1/{total_steps}",
+                "scope ........ scanning " + ", ".join(named[:6])
+                + (" ..." if len(named) > 6 else ""), args.quiet)
+        names = named + inside     # named hosts first, so --limit cannot drop them
 
     if args.limit and len(names) > args.limit:
         names = names[: args.limit]

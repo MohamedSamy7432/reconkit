@@ -48,6 +48,11 @@ AUTH_WORDS = {"login", "signin", "signup", "register", "oauth", "oauth2", "token
               "session", "password", "passwd", "reset", "forgot", "sso", "saml", "auth",
               "authenticate", "authorize", "mfa", "2fa", "verify", "account", "profile"}
 
+# Paths that spell the words out with an underscore or a hyphen, so _words() splits them
+# into pieces that match nothing: /users/sign_up is a signup page, not a plain path.
+AUTH_MARKS = ("sign_up", "sign-up", "signin", "sign_in", "sign-in", "log_in", "log-in",
+              "users/sign")
+
 UPLOAD_WORDS = {"upload", "uploads", "import", "export", "attachment", "attachments", "media",
                 "backup", "dump", "download", "downloads", "file", "files"}
 
@@ -56,6 +61,17 @@ REDIRECT_PARAMS = {"redirect", "redirect_uri", "redirect_url", "url", "uri", "ne
                    "goto", "callback", "r", "u"}
 
 GUARDED = (401, 403, 405, 429)
+
+REDIRECT_STATUS = (301, 302, 303, 307, 308)
+
+SIGN_IN_WORDS = {"login", "logon", "signin", "sso", "saml", "oauth", "oauth2", "authorize",
+                "session", "sessions", "devise"}
+
+SIGN_IN_MARKS = ("sign_in", "sign-in", "log_in", "log-in", "sessions/new", "session/new")
+
+CATCH_ALL_MIN = 3       # paths answering alike before they count as one page
+
+DEMOTABLE = ("admin", "api", "upload", "auth", "redirect", "parameter", "path", "status")
 
 
 def _host(url):
@@ -91,16 +107,35 @@ def _words(path):
 def _version_mark(path):
     return re.search(r"(^|/)v\d+(/|$)", path.lower()) is not None
 
+def _sign_in_target(target):
+    """Does this redirect target look like the site's own sign-in page?"""
+    text = str(target or "").strip().lower()
+    if not text:
+        return False
+    path = urllib.parse.urlsplit(text).path if "://" in text else text.split("?", 1)[0]
+    if _words(path) & SIGN_IN_WORDS:
+        return True
+    return any(mark in path for mark in SIGN_IN_MARKS)
+
+def _sign_in_redirect(status, redirect):
+    """A path that answers 3xx towards the sign-in page is behind authentication."""
+    return status in REDIRECT_STATUS and _sign_in_target(redirect)
+
 def _kind_for(path, params, status, redirect):
     """Say what one endpoint looks like, strongest hint first, and why."""
     words = _words(path)
     low = path.lower()
     reasons = []
     kind = ""
+    signin = _sign_in_redirect(status, redirect)
     if low.startswith("/.well-known/"):
         kind = "path"
         reasons.append("a discovery document the site publishes on purpose - rarely a bug, "
                        "sometimes a list of endpoints")
+    elif signin:
+        kind = "auth"
+        reasons.append(f"answers a redirect to the sign-in page ({_short(redirect, 70)}): the "
+                       "path is real and sits behind authentication")
     elif words & ADMIN_WORDS or any(mark in low for mark in ADMIN_MARKS):
         kind = "admin"
         reasons.append("path looks administrative or internal")
@@ -110,14 +145,14 @@ def _kind_for(path, params, status, redirect):
     elif words & UPLOAD_WORDS:
         kind = "upload"
         reasons.append("path looks like an upload, import or export")
-    elif words & AUTH_WORDS:
+    elif words & AUTH_WORDS or any(mark in low for mark in AUTH_MARKS):
         kind = "auth"
         reasons.append("path looks like a sign-in, session or account endpoint")
     redirectish = params & REDIRECT_PARAMS
     if redirectish and kind in ("", "parameter", "path", "status"):
         kind = "redirect"
         reasons.append("carries a redirect-style parameter (" + ", ".join(sorted(redirectish)) + ")")
-    if redirect:
+    if redirect and not signin:
         reasons.append(f"answers a redirect to {_short(redirect, 70)}")
         if kind in ("", "parameter", "path", "status"):
             kind = "redirect"
@@ -355,27 +390,39 @@ def _collapse_catch_all(leads):
     """One page answering under many paths is one lead, not twenty-seven.
 
     A server that sends the same status and the same body size for path after path is
-    telling you it answers everything (a soft 404, a Spring error page, a CMS catch-all).
-    Those paths are kept as a single lead that says so, so the shortlist is not filled
-    with the same page under different names.
+    telling you it answers everything alike: a soft 404, a Spring error page, a CMS
+    catch-all, or an edge that guards every path with the same 401. The status does not
+    have to be 200 - the identical 401 or the identical login page is exactly the same
+    problem - so the paths are grouped by host, status and size whatever the status is.
+    Each group becomes a single lead that says how many others answered the same way.
     """
     buckets = {}
     for lead in leads:
-        if lead["status"] == 200 and lead["size"]:
-            buckets.setdefault((lead["host"], lead["size"]), []).append(lead)
+        if lead["size"]:
+            buckets.setdefault((lead["host"], lead["status"], lead["size"]), []).append(lead)
     dropped = set()
-    for group in buckets.values():
-        if len(group) < 3:
+    for (_, status, size), group in buckets.items():
+        if len(group) < CATCH_ALL_MIN:
             continue
-        group.sort(key=lambda lead: (-lead["score"], lead["path"]))
+        # the shortest path is the plainest name for the page the whole group serves
+        group.sort(key=lambda lead: (-lead["score"], len(lead["path"]), lead["path"]))
         keep = group[0]
         others = len(group) - 1
         keep["score"] = max(1, keep["score"] - 10)
         keep["catch_all"] = others
-        keep["why"].append(
-            f"{others} other path(s) on this host answered the same HTTP 200 and the same "
-            f"{human_size(keep['size'])} - the server probably answers every path, so open one "
-            "and move on")
+        if status in GUARDED and keep["kind"] in DEMOTABLE:
+            keep["kind"] = "status"
+            keep["score"] = min(keep["score"], KINDS["status"][0])
+            keep["try"] = KINDS["status"][1]
+            keep["why"].insert(0,
+                f"{others} other path(s) on this host answered the same HTTP {status} and the "
+                f"same {human_size(size)} - the host guards every path alike, so the status "
+                "says nothing about this path")
+        else:
+            keep["why"].append(
+                f"{others} other path(s) on this host answered the same HTTP {status} and the "
+                f"same {human_size(size)} - the server probably answers every path alike, so "
+                "open one and move on")
         for lead in group[1:]:
             dropped.add(id(lead))
     return [lead for lead in leads if id(lead) not in dropped]

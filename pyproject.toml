@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "reconkit"
-version = "2.0.0"
+version = "2.1.0"
 description = "Small recon CLI for authorised testing: subdomains, ports, tech, paths, parameters, exposed files, read-only checks, wayback URLs, JavaScript analysis and a ranked shortlist of where to start."
 readme = "README.md"
 requires-python = ">=3.9"

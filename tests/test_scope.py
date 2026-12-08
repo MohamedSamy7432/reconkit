@@ -197,3 +197,96 @@ def test_the_shortlist_never_names_a_blocked_host(server, tmp_path, monkeypatch)
     assert all(lead["host"] == f"127.0.0.1:{parsed.port}" for lead in analysis["leads"])
     text = (tmp_path / analysis["markdown"]).read_text(encoding="utf-8")
     assert "localhost" not in text
+
+
+def test_a_scope_entry_that_names_a_host_is_also_a_target(rules):
+    """The scope file is a target list too, not only an allow list."""
+    assert scope.scan_targets(rules) == ["example.com", "api.example.com", "203.0.113.10"]
+
+
+def test_a_wildcard_or_a_star_names_no_host_to_scan(tmp_path):
+    path = tmp_path / "scope.txt"
+    path.write_text("*.example.com\n*\n", encoding="utf-8")
+    assert scope.scan_targets(scope.load_scope(str(path))) == []
+
+
+def _fake_scan(monkeypatch, seen, enumerated):
+    def fake_resolve(names, threads):
+        seen["resolve"].extend(names)
+        return {name: "127.0.0.1" for name in names}
+
+    def fake_probe(host, ip, timeout):
+        seen["probe"].append(host.name)
+        host.ip = ip
+        host.status = 200
+        host.scheme = "http"
+        return host
+
+    monkeypatch.setattr("reconkit.cli.enumerate_subdomains",
+                        lambda *args, **kwargs: list(enumerated))
+    monkeypatch.setattr("reconkit.cli.resolve", fake_resolve)
+    monkeypatch.setattr("reconkit.cli.http_probe", fake_probe)
+    monkeypatch.setattr("reconkit.cli.scan_ports", lambda *a, **k: [])
+
+
+def test_a_scope_entry_on_another_domain_is_scanned(tmp_path, monkeypatch):
+    """The defect a real run found: staging hosts on another domain were never scanned."""
+    seen = {"resolve": [], "probe": []}
+    _fake_scan(monkeypatch, seen, ["www.example.com", "example.com"])
+
+    scope_file = tmp_path / "scope.txt"
+    scope_file.write_text("staging.example.net\n*.example.com\n", encoding="utf-8")
+    out = tmp_path / "scan.json"
+
+    code = main(["-d", "example.com", "--scope", str(scope_file), "-o", str(out),
+                 "--no-report", "--no-analysis", "--quiet", "-p", "80"])
+
+    assert code == 0
+    # the named host and the enumerated subdomain are scanned; the host nothing covers
+    # is never resolved and never probed
+    assert seen["resolve"] == ["staging.example.net", "www.example.com"]
+    assert seen["probe"] == ["staging.example.net", "www.example.com"]
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert payload["scope"]["named_targets"] == ["staging.example.net"]
+    assert payload["scope"]["in_scope"] == ["staging.example.net", "www.example.com"]
+    assert payload["scope"]["out_of_scope"] == [
+        {"host": "example.com", "reason": "no scope entry covers this host"}]
+
+
+def test_a_named_host_enumeration_also_finds_is_not_scanned_twice(tmp_path, monkeypatch):
+    seen = {"resolve": [], "probe": []}
+    _fake_scan(monkeypatch, seen, ["staging.example.net"])
+
+    scope_file = tmp_path / "scope.txt"
+    scope_file.write_text("staging.example.net\n", encoding="utf-8")
+    out = tmp_path / "scan.json"
+
+    code = main(["-d", "example.net", "--scope", str(scope_file), "-o", str(out),
+                 "--no-report", "--no-analysis", "--quiet", "-p", "80"])
+
+    assert code == 0
+    assert seen["probe"] == ["staging.example.net"]
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert payload["scope"]["named_targets"] == []
+    assert [host["name"] for host in payload["hosts"]] == ["staging.example.net"]
+
+
+def test_the_report_lists_the_hosts_the_scope_file_named(tmp_path, monkeypatch):
+    seen = {"resolve": [], "probe": []}
+    _fake_scan(monkeypatch, seen, ["example.com"])
+    monkeypatch.chdir(tmp_path)
+
+    scope_file = tmp_path / "scope.txt"
+    scope_file.write_text("example.com\nstaging.example.net\n", encoding="utf-8")
+    out = tmp_path / "scan.json"
+
+    code = main(["-d", "example.com", "--scope", str(scope_file), "-o", str(out),
+                 "--quiet", "-p", "80"])
+
+    assert code == 0
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    markdown = (tmp_path / payload["report"]["markdown"]).read_text(encoding="utf-8")
+    assert "Named in the scope file and scanned" in markdown
+    assert "staging.example.net" in markdown
+    html = (tmp_path / payload["report"]["html"]).read_text(encoding="utf-8")
+    assert "Named in the scope file and scanned" in html

@@ -102,13 +102,22 @@ def write_reports(payload, out_dir="."):
         blocked_rows = "".join(
             f"<tr><td>{_h(row['host'])}</td><td>{_h(row['reason'])}</td></tr>"
             for row in blocked) or "<tr><td colspan=2>none</td></tr>"
+        named = scope.get("named_targets") or []
+        named_note = ""
+        if named:
+            named_note = (
+                "<h2>Named in the scope file and scanned</h2>"
+                "<p class=note>An entry that names one host is also a target, even when "
+                "enumeration from the domain never turned it up.</p><ul>"
+                + "".join(f"<li><code>{_h(host)}</code></li>" for host in named) + "</ul>")
         scope_block = (
             "<h2>Scope</h2>"
             f"<p class=note>{_h(scope['file'])}: {len(scope['rules'])} entr(y/ies), "
             f"{len(scope.get('in_scope') or [])} host(s) in scope. A host is in scope only when "
             "an entry covers it; a bare domain does not cover its subdomains.</p><ul>"
             + "".join(f"<li><code>{_h(rule)}</code></li>" for rule in scope["rules"])
-            + "</ul><h2>Out of scope - never contacted</h2>"
+            + "</ul>" + named_note
+            + "<h2>Out of scope - never contacted</h2>"
               "<table><tr><th>Host</th><th>Why it was blocked</th></tr>"
             + blocked_rows + "</table>")
 
@@ -230,6 +239,12 @@ listed here; nothing is inferred. Use it only on systems you own or are authoris
                f"{len(scope.get('in_scope') or [])} host(s) in scope. A host is in scope only "
                "when an entry covers it; a bare domain does not cover its subdomains.", ""]
         md += [f"- `{rule}`" for rule in scope["rules"]]
+        named = scope.get("named_targets") or []
+        if named:
+            md += ["", "## Named in the scope file and scanned", "",
+                   "An entry that names one host is also a target, even when enumeration from "
+                   "the domain never turned it up.", ""]
+            md += [f"- `{host}`" for host in named]
         md += ["", "## Out of scope - never contacted", "",
                "| Host | Why it was blocked |", "| --- | --- |"]
         md += [f"| {row['host']} | {row['reason']} |" for row in scope.get("out_of_scope") or []] \
@@ -299,6 +314,10 @@ def print_summary(domain, hosts, ports, elapsed, nuclei=None, dirs=None, params=
             print(f"  {rule}")
         print(f"in scope: {len(scope.get('in_scope') or [])} host(s); blocked: {len(blocked)} "
               "host(s) - no request was sent to them")
+        named = scope.get("named_targets") or []
+        if named:
+            print(f"named in the scope file and scanned: {len(named)} host(s) - "
+                  + ", ".join(named[:4]) + (" ..." if len(named) > 4 else ""))
         for row in blocked[:15]:
             print(f"  {row['host']:<{width}}  {row['reason']}")
         if len(blocked) > 15:
