@@ -158,6 +158,56 @@ Three options from 1.7 that are worth a minute:
   CHANGES section at the top of the next run: new subdomain, newly open port, new path,
   new finding. The full report is still written.
 
+## Comparing two saved results
+
+`--watch` answers "what changed" while a scan is running, from a baseline it keeps itself.
+When you already have two results, `reconkit diff` answers the same question from the files,
+and because it reads the whole result it can also say what disappeared and what changed in
+place:
+
+```bash
+python reconkit.py -d example.com --ctf -o monday.json
+python reconkit.py -d example.com --ctf -o friday.json
+python reconkit.py diff monday.json friday.json
+```
+
+```console
+reconkit diff - example.com
+before: monday.json, scanned 2026-12-15T09:00:00Z
+after:  friday.json, scanned 2026-12-19T09:00:00Z
+
+NEW
+--------------------
+new host: api.example.com
+new open port: example.com:8443
+new path: example.com/backup.zip
+new finding: [sqli] https://example.com/item?id
+
+GONE
+--------------------
+gone host: dev.example.com
+gone path: example.com/old
+
+CHANGED
+--------------------
+changed host example.com: status 200 -> 403, tech nginx -> nginx, Next.js
+changed path example.com/admin: size 1200 -> 1500
+
+summary: 8 new, 2 gone, 4 changed
+```
+
+A row is matched across the two files by a stable key - a host by its name, a path by host
+and path, a finding by type, url and parameter - so a host that moved from 200 to 403 is one
+changed row, not a deletion plus an addition. Hosts, open ports, paths, parameters, exposed
+files, checks, takeovers, nuclei findings, and the JavaScript endpoints and secrets are
+compared. A host that is new or gone does not repeat its ports, because the host line
+already says it, and JavaScript is only compared when both files read it.
+
+Nothing is scanned and nothing is written unless `-o` is given, which writes the same
+difference as JSON. A file that is not a reconkit result is refused with exit 1, and two
+files for different targets are compared with a warning rather than refused: comparing a
+staging result with a production one is sometimes the point.
+
 ## Options
 
 | Option | Default | Meaning |
@@ -198,6 +248,7 @@ Three options from 1.7 that are worth a minute:
 | `--version` | - | print the version and exit |
 | `--no-report` | off | skip the HTML and markdown report |
 | `--no-analysis` | off | skip the ranked shortlist |
+| `diff` | - | `reconkit diff old.json new.json`: compare two saved results and print what is new, what is gone and what changed |
 
 ## Run it in the cloud (GitHub Actions)
 
@@ -628,7 +679,7 @@ See [SECURITY.md](SECURITY.md) for how to report a problem in the tool itself.
 - [ ] a `--resume` file so a long scan can be continued
 - [ ] a proper subdomain takeover check (dangling CNAMEs) - detection only
 - [ ] SARIF output for code scanning dashboards
-- [ ] a small `reconkit diff` that compares two JSON results
+- [x] a small `reconkit diff` that compares two JSON results
 - [ ] more checks, still GET only: SSRF-prone parameters, host-header reflection
 - [ ] `--scope` entries taken straight from a program's API instead of a hand-kept file
 

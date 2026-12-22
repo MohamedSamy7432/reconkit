@@ -3,6 +3,28 @@
 All notable changes to reconkit. The tool follows a simple version scheme: a minor
 number for each feature set, a patch number for fixes.
 
+## 2.2 - 2026-12-22
+
+- `reconkit diff old.json new.json`: compare two results saved with `-o` and print what is
+  new, what is gone and what changed between them, so a repeat scan of the same program
+  shows only the difference. `--watch` already answers that question for a scan that is
+  running, from a small baseline it keeps itself; this reads the full result instead, so it
+  can also say what disappeared and what changed in place, not only what appeared. Rows are
+  matched by a stable key - a host by its name, a path by host and path, a finding by type,
+  url and parameter - so a host that moved from 200 to 403 is one changed row rather than a
+  deletion plus an addition. Hosts, open ports, paths, parameters, exposed files, checks,
+  takeovers, nuclei findings and the JavaScript endpoints and secrets are compared. Ports
+  are compared only on hosts both files know, because a host that is new or gone already has
+  its own line, and JavaScript only when both files read it. Nothing is scanned and nothing
+  is written unless `-o` is given, which writes the same difference as JSON. A file that is
+  not a reconkit result is refused with exit 1, and two files for different targets are
+  compared with a warning on stderr instead of being refused.
+- Tests: the new, gone and changed rows of every section, a host that changed in place
+  instead of being reported twice, a port that opened on a host both files know against the
+  ports of a new host, the empty difference, the three console blocks and the summary line,
+  `-o`, the refusal of a missing, broken and unrelated file, the two-target warning, and a
+  real scan compared with its own JSON.
+
 ## 2.1 - 2026-12-08
 
 Two defects a real run on a bug bounty target exposed.
