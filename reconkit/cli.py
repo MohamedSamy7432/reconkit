@@ -35,7 +35,8 @@ def parse_args(argv):
         description="Enumerate subdomains, probe live hosts, scan a few TCP ports "
                     "and print one summary. Only test domains you own or are authorised to test.",
         epilog="A finding you confirmed by hand can be turned into a HackerOne draft: "
-               "reconkit h1 --finding finding.json",
+               "reconkit h1 --finding finding.json. Two results you already saved can be "
+               "compared: reconkit diff old.json new.json",
     )
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("-d", "--domain", help="domain to start from, e.g. example.com")
@@ -479,6 +480,10 @@ def main(argv=None):
         from .h1 import main as h1_main
 
         return h1_main(argv[1:])
+    if argv and argv[0] == "diff":
+        from .diff import main as diff_main
+
+        return diff_main(argv[1:])
     try:
         return _run(argv)
     except KeyboardInterrupt:
